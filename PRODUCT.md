@@ -23,15 +23,15 @@ Success: a coordinator issues and delivers a full batch in minutes, with zero cu
 ## Positioning
 
 - Works on the organization's **own** certificate design (PDF kept vector, up to 5 pages), not on a template gallery.
-- Processing happens in the browser; lists are not stored on Uniautomate servers.
+- Processing happens in the browser. Without an account nothing is stored on Uniautomate servers; with an account, the history keeps the uploaded list and each person's result (never the PDFs).
 - Each certificate can carry a **unique QR** pointing to its own PDF in the organizer's Drive.
-- Free today, no sign-up. Planned: accounts and history (Supabase) and a path toward an institutional product.
+- Free today. Accounts are optional (Google sign-in, Supabase): needed only for the history and for sending email. Path toward an institutional product.
 
 ## Operating Context
 
 - Input: a PDF/PNG/JPG certificate design (1–5 pages) and a CSV/XLSX/XLS/TXT list with names, emails and extra columns (course, date, ID…).
 - Flow: 5-step wizard — template → fields & fonts → recipients → review → generate (ZIP, Google Drive, email).
-- Output channels: ZIP download, Google Drive folder (OAuth `drive.file`), Gmail via a Vercel function (shared daily quota).
+- Output channels: ZIP download, Google Drive folder (OAuth `drive.file`), email from Uniautomate's Gmail (Vercel function, daily quota per account) or from the user's own Gmail (`gmail.send`).
 - Used on desktop primarily; must remain usable at 360 px.
 - Interface language: Spanish (Latin America), "tú" form.
 

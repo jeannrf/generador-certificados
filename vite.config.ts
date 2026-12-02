@@ -2,6 +2,7 @@ import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import { processSendEmail } from './api/_lib/sendEmailCore';
+import { dailyLimitPerUser } from './api/_lib/supabaseServer';
 
 // En desarrollo, /api/send-email usa la misma lógica (y las mismas reglas de seguridad) que la función de Vercel
 function apiDevServerPlugin() {
@@ -26,12 +27,15 @@ function apiDevServerPlugin() {
             origin: req.headers.origin,
             host: req.headers.host,
             ip: req.socket?.remoteAddress || 'local',
+            authorization: req.headers.authorization,
             body: payload,
             env: {
               user: env.GMAIL_USER || process.env.GMAIL_USER,
               pass: (env.GMAIL_APP_PASSWORD || process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, ''),
               allowedOrigins: env.ALLOWED_ORIGINS,
               production: false,
+              supabase: { url: env.VITE_SUPABASE_URL, secretKey: env.SUPABASE_SECRET_KEY },
+              dailyLimitPerUser: dailyLimitPerUser(env.EMAIL_DAILY_LIMIT_PER_USER),
             },
           });
           res.statusCode = result.status;
@@ -69,6 +73,9 @@ export default defineConfig({
             }
             if (id.includes('xlsx')) {
               return 'vendor-excel';
+            }
+            if (id.includes('@supabase')) {
+              return 'vendor-supabase';
             }
             if (id.includes('react') || id.includes('react-dom') || id.includes('scheduler')) {
               return 'vendor-react';

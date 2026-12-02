@@ -1,7 +1,8 @@
 import React from 'react';
 
 interface BrandLogoProps {
-  size?: 'sm' | 'md' | 'lg';
+  /** compact: cabecera de la app, más pequeño en teléfonos para que quepan los servicios y la cuenta */
+  size?: 'compact' | 'sm' | 'md' | 'lg';
   /** light: logo para fondos claros · dark: logo para fondos oscuros */
   theme?: 'dark' | 'light';
   onClick?: () => void;
@@ -14,6 +15,7 @@ const LOGO_SRC = {
 };
 
 const heights = {
+  compact: 'h-[18px] min-[400px]:h-7',
   sm: 'h-7',
   md: 'h-9',
   lg: 'h-11',

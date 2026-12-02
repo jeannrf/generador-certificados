@@ -12,12 +12,17 @@ import { EmailDispatcherSection } from './EmailDispatcherSection';
 import { useDriveUpload } from './useDriveUpload';
 import { DriveUploadOptions, DriveDeliveryRow } from './DriveUploadPanel';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
+import { GenerationResult, useCertificateHistory } from '../history/useCertificateHistory';
+import { HistoryDeliveryRow } from '../history/HistoryDeliveryRow';
+import { useAuth } from '../auth/AuthProvider';
 import { Download, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
 
 interface GenerationStepProps {
   recipients: Recipient[];
   template: TemplateData;
   fields: FieldBox[];
+  /** Lista tal como se subió, para el historial de la cuenta */
+  listFile?: { name: string; blob: Blob } | null;
   onBack: () => void;
   onResetAll: () => void;
 }
@@ -26,6 +31,7 @@ export const GenerationStep: React.FC<GenerationStepProps> = ({
   recipients,
   template,
   fields,
+  listFile = null,
   onBack,
   onResetAll,
 }) => {
@@ -34,7 +40,8 @@ export const GenerationStep: React.FC<GenerationStepProps> = ({
     () => recipients.filter((r) => !r.issues.some((i) => i.severity === 'error')),
     [recipients]
   );
-  const drive = useDriveUpload({ template, fields, recipients: validRecipients });
+  const { user } = useAuth();
+  const drive = useDriveUpload({ template, fields, recipients: validRecipients, preferredAccount: user?.email || undefined });
 
   // Con Drive activo, los correos pueden incluir {enlace}: el PDF de cada persona en Drive
   const emailRecipients = useMemo(
@@ -61,6 +68,16 @@ export const GenerationStep: React.FC<GenerationStepProps> = ({
   >({});
 
   const [confirmingReset, setConfirmingReset] = useState<boolean>(false);
+  // Qué pasó con cada persona: se guarda en el historial de la cuenta
+  const [result, setResult] = useState<GenerationResult | null>(null);
+  const batchHistory = useCertificateHistory({
+    recipients,
+    templateName: template.name,
+    listFile,
+    result,
+    drive: drive.active ? drive.batch : null,
+    driveSettled: drive.status !== 'preparing' && drive.status !== 'uploading',
+  });
 
   const isCancelledRef = useRef(false);
 
@@ -94,6 +111,7 @@ export const GenerationStep: React.FC<GenerationStepProps> = ({
 
     const results: FileToZip[] = [];
     const pdfsMap: Record<string, { fileName: string; pdfBytes: Uint8Array }> = {};
+    const failed: Record<string, string> = {};
 
     for (let i = 0; i < validRecipients.length; i++) {
       if (isCancelledRef.current) {
@@ -129,6 +147,7 @@ export const GenerationStep: React.FC<GenerationStepProps> = ({
         }
         // Sin el nombre de la persona: los logs no llevan datos personales (docs/09)
         console.error(`Error generando el certificado de la fila ${rec.rowNumber}:`, err);
+        failed[rec.id] = err instanceof Error && err.message ? err.message : 'Error al crear el PDF.';
       }
 
       // Dejar un pequeño respiro para que el hilo de UI renderice la animación y barra
@@ -149,6 +168,7 @@ export const GenerationStep: React.FC<GenerationStepProps> = ({
       // Esperar a que terminen las subidas a Drive que sigan en curso
       await drive.finish();
 
+      setResult({ generated: Object.keys(pdfsMap), failed });
       setProgress({
         total: validRecipients.length,
         current: validRecipients.length,
@@ -226,6 +246,7 @@ export const GenerationStep: React.FC<GenerationStepProps> = ({
                   total={validRecipients.length}
                   onRetry={() => drive.retryPending(pregeneratedPdfs)}
                 />
+                <HistoryDeliveryRow history={batchHistory} />
               </tbody>
             </table>
           </Card>
@@ -233,6 +254,7 @@ export const GenerationStep: React.FC<GenerationStepProps> = ({
 
         <EmailDispatcherSection
           recipients={emailRecipients}
+          history={{ ensureBatch: () => batchHistory.ensureBatchId() }}
           extraVariables={drive.active ? ['enlace'] : []}
           buildAttachment={async (rec) =>
             pregeneratedPdfs?.[rec.id] ??

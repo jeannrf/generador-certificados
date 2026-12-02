@@ -23,6 +23,8 @@ interface UseDriveUploadArgs {
   template: TemplateData;
   fields: FieldBox[];
   recipients: Recipient[];
+  /** Cuenta con la que se inició sesión en la app: se ofrece primero para no elegir cuenta otra vez */
+  preferredAccount?: string;
 }
 
 function describeError(err: unknown): string {
@@ -34,7 +36,7 @@ function describeError(err: unknown): string {
  * Guarda cada certificado en el Google Drive del organizador. Los IDs se reservan antes de generar
  * los PDFs para que el QR de cada uno ya apunte a su archivo definitivo.
  */
-export function useDriveUpload({ template, fields, recipients }: UseDriveUploadArgs) {
+export function useDriveUpload({ template, fields, recipients, preferredAccount }: UseDriveUploadArgs) {
   const clientId = getGoogleClientId();
   const needsDrive = usesDriveLink(fields);
   const recipientIds = useMemo(() => recipients.map((r) => r.id), [recipients]);
@@ -81,8 +83,11 @@ export function useDriveUpload({ template, fields, recipients }: UseDriveUploadA
     saveDriveBatch(next);
   };
 
-  /** Botón "Conectar con Google" / "Cambiar cuenta": abre la ventana de Google para elegir cuenta. */
-  const connect = async (): Promise<void> => {
+  /**
+   * "Conectar": usa la cuenta de la sesión de la app si la hay (un clic en Permitir).
+   * "Usar otra cuenta" (`chooseAccount`): abre la ventana de Google para elegir.
+   */
+  const connect = async (chooseAccount = false): Promise<void> => {
     const session = sessionRef.current;
     const client = clientRef.current;
     if (!session || !client) {
@@ -92,7 +97,8 @@ export function useDriveUpload({ template, fields, recipients }: UseDriveUploadA
     setConnecting(true);
     setErrorMessage(null);
     try {
-      await session.signIn();
+      if (preferredAccount && !chooseAccount) await session.connectAs(preferredAccount);
+      else await session.signIn();
       setAccountEmail(await client.getAccountEmail());
     } catch (err) {
       setAccountEmail(null);
@@ -247,6 +253,7 @@ export function useDriveUpload({ template, fields, recipients }: UseDriveUploadA
 
   return {
     clientId,
+    preferredAccount,
     needsDrive,
     enabled,
     setEnabled,

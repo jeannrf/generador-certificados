@@ -143,7 +143,7 @@ async function prepareBatchWithQr(page: Page) {
   // Sin conectar la cuenta de Google no se puede empezar
   await expect(page.getByRole('button', { name: /^Generar \d+ certificados?$/ })).toBeDisabled();
   await page.getByRole('button', { name: 'Conectar con Google' }).click();
-  await expect(page.locator('text=Conectado como organizador@uni.pe')).toBeVisible();
+  await expect(page.locator('text=Se guardará en el Drive de organizador@uni.pe')).toBeVisible();
   await expect(page.getByRole('button', { name: /^Generar \d+ certificados?$/ })).toBeEnabled();
 }
 
@@ -218,12 +218,12 @@ test.describe('Certificados en Google Drive con QR', () => {
     expect(mock.folders).toHaveLength(1);
   });
 
-  test('"Cambiar cuenta" guarda los certificados en la nueva cuenta', async ({ page }) => {
+  test('"¿Quieres guardarlo en otra cuenta?" guarda los certificados en la nueva cuenta', async ({ page }) => {
     const mock = await mockGoogle(page, { accountsByToken: { 'token-2': 'otra.cuenta@gmail.com' } });
     await prepareBatchWithQr(page);
 
-    await page.getByRole('button', { name: 'Cambiar cuenta' }).click();
-    await expect(page.locator('text=Conectado como otra.cuenta@gmail.com')).toBeVisible();
+    await page.getByRole('button', { name: '¿Quieres guardarlo en otra cuenta?' }).click();
+    await expect(page.locator('text=Se guardará en el Drive de otra.cuenta@gmail.com')).toBeVisible();
     await page.getByRole('button', { name: /^Generar \d+ certificados?$/ }).click();
 
     await expect(page.locator('text=certificados generados')).toBeVisible({ timeout: 30000 });

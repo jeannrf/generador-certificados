@@ -5,7 +5,7 @@ Formato: contexto → decisión → consecuencias. Añadir una entrada nueva por
 ---
 
 ## ADR-001 · Aplicación 100 % cliente (sin backend propio)
-- **Estado**: Aceptada; matizada por ADR-011 (una función de Vercel para el correo)
+- **Estado**: Aceptada; matizada por ADR-011 (una función de Vercel para el correo) y ADR-012 (cuentas e historial opcionales en Supabase)
 - **Contexto**: se exige costo cero y buena privacidad.
 - **Decisión**: SPA estática; PDFs generados en el navegador.
 - **Consecuencias**: sin costo de servidor ni custodia de datos; el rendimiento depende del equipo del usuario (mitigado con Web Workers); el envío de correo requiere una pieza externa.
@@ -80,6 +80,21 @@ Formato: contexto → decisión → consecuencias. Añadir una entrada nueva por
 - **Decisión**: `api/send-email.ts` (función de Vercel) envía con nodemailer usando una cuenta Gmail de la app (`GMAIL_USER` + contraseña de aplicación en variables de entorno). El navegador envía un correo por solicitud con el PDF en base64.
 - **Consecuencias**: (+) cero configuración para el usuario. (−) Todos los correos salen de la misma cuenta y comparten su cupo diario de Gmail; la función no guarda datos y solo acepta peticiones de la propia app, con límite por IP (doc 08); el cuerpo de una petición tiene un máximo de 4,5 MB en Vercel.
 - **Alternativas descartadas**: Apps Script por usuario (ADR-004); Brevo/Resend (requieren dominio verificado; quedan como opción si el cupo no alcanza).
+
+## ADR-012 · Cuentas e historial en Supabase; enviar desde el Gmail propio
+- **Estado**: Aceptada (2026-11-17)
+- **Contexto**: se quiere iniciar sesión y ver el historial (lotes, carpetas de Drive, quién recibió su certificado y su correo). Firebase se descartó porque su Storage exige el plan Blaze con tarjeta. Además, que todos envíen desde el mismo Gmail de la app comparte un cupo diario pequeño.
+- **Decisión**:
+  - **Supabase** (plan gratuito, región East US) para Auth, Postgres y Storage. La web y `/api/send-email` siguen en Vercel.
+  - **La cuenta es opcional**: sin sesión se genera todo como antes. El historial y el envío de correos exigen sesión.
+  - **Inicio de sesión con el botón de Google (GIS) + `signInWithIdToken`** con nonce: no sale de la página, así que no se pierde la lista ni el lote en curso.
+  - **Qué se guarda**: por lote (`batches`), la lista original tal como se subió (bucket privado `listas`) y una fila por persona (`batch_rows`) con nombre, correo, estado del certificado (generado, falló u omitido y su motivo), ID del PDF en Drive y estado del correo. **No se guardan PDFs ni el cuerpo de los correos.** El Excel de resultados se arma en el navegador con lo guardado.
+  - Reglas RLS: cada usuario solo lee y escribe lo suyo; permisos explícitos (Supabase ya no los concede por defecto). SQL en `supabase/migrations/`.
+  - **Dos remitentes**: «Gmail de Uniautomate» (función de Vercel; exige el token de sesión y lleva un cupo diario por usuario en la tabla `email_usage`, que solo toca la clave secreta) y «Tu cuenta de Gmail» (permiso `gmail.send`, envío directo desde el navegador con la API de Gmail; puede ser una cuenta distinta de la de inicio de sesión, p. ej. la institucional).
+  - La primera vez se **pregunta explícitamente** desde qué cuenta enviar, con el límite de cada opción a la vista; la elección se recuerda. El cupo mostrado es el real de la opción: el que informa el servidor para la cuenta de Uniautomate (`action: 'quota'`, sin gastar envíos) y, para la cuenta propia, ~500/día si es `@gmail.com` o ~2000 si es Workspace, contado por cuenta en el navegador.
+  - Una tarea de GitHub Actions consulta Supabase cada 3 días para que el plan gratuito no pause el proyecto.
+- **Consecuencias**: (+) historial sin costo y sin PDFs pesados; cupo por usuario exacto (antes era por IP y por instancia); cada organización puede enviar con su propio cupo y remitente. (−) Los nombres y correos de las listas quedan custodiados por la app cuando hay sesión (actualizar `public/privacidad.html` y doc 08 ante cualquier cambio). `gmail.send` es un permiso sensible: hasta que Google verifique la app aparece el aviso de app no verificada, hay un máximo de 100 usuarios y algunas cuentas institucionales la bloquean; por eso se mantiene el Gmail de la app. Solo cuentas de Google pueden enviar con su propia cuenta. El plan gratuito de Supabase da 500 MB de base de datos y 1 GB de archivos.
+- **Alternativas descartadas**: Firebase (Storage exige tarjeta); guardar los PDFs (demasiado espacio); inicio de sesión con redirección OAuth (al volver se perdía la lista en el servicio de correos); SMTP con contraseña del usuario (habría que custodiar contraseñas).
 
 ## Plantilla para nuevas ADR
 

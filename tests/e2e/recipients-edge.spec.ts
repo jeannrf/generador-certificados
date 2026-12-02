@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import path from 'path';
+import { chooseUniautomateSender, mockSupabase, signIn } from './supabaseMock';
 
 // Columnas con símbolos de expresión regular: antes rompían el nombre de archivo y la sección de correo
 const LIST = [
@@ -12,6 +13,8 @@ const LIST = [
 test('una lista con columnas "C++" y "Nota (final" genera los certificados y deja lista la sección de correo', async ({ page }) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
+  await signIn(page);
+  await mockSupabase(page);
 
   await page.goto('/#certificados');
   await page.locator('input[type="file"]').first().setInputFiles(path.resolve(process.cwd(), 'tests/fixtures/page1.jpg'));
@@ -37,6 +40,7 @@ test('una lista con columnas "C++" y "Nota (final" genera los certificados y dej
 
   // La sección de correo interpola las columnas con símbolos sin fallar
   await page.getByLabel('Asunto', { exact: true }).fill('{C++} · {Nota (final} · {nombre}');
+  await chooseUniautomateSender(page);
   await page.getByRole('button', { name: 'Revisar y enviar a 3 personas' }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByText('Avanzado · 18 · Ana Pérez')).toBeVisible();

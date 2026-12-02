@@ -28,6 +28,11 @@ Qué se construyó en cada fase y qué falta. Reemplaza a los antiguos planes po
 - Drive: carpeta privada y cada PDF compartido por separado.
 - `/api/send-email` cerrado a la propia app (origen, validación y límite por IP).
 
+### Fase 4 — Cuentas e historial (ADR-012)
+- Inicio de sesión opcional con Google (Supabase Auth). Generar sigue sin pedir cuenta.
+- Historial por cuenta (`#historial`): cada lote guarda la lista original y, por persona, si se generó su certificado (y por qué no), el enlace de su PDF en Drive y si le llegó el correo. Se descarga un Excel de resultados. No se guardan PDFs.
+- Enviar correos exige cuenta. Se elige el remitente: el Gmail de Uniautomate (con cupo diario por usuario) o la propia cuenta de Gmail (permiso `gmail.send`), que puede ser la institucional.
+
 ### Retirado
 - **PDF consolidado** (todos los certificados en un solo archivo): se quitó por poco uso; el ZIP y Drive cubren la necesidad.
 - **Google Apps Script** como medio de envío (ver arriba).
@@ -36,7 +41,9 @@ Qué se construyó en cada fase y qué falta. Reemplaza a los antiguos planes po
 
 | Prioridad | Tema | Notas |
 |---|---|---|
-| Alta | Backend con cuentas e historial | Supabase. Guardar plantilla, campos y lista (no los PDFs) y regenerar cuando se necesite. |
+| Alta | Verificación de Google para `gmail.send` | Hasta aprobarla: aviso de app no verificada, máximo 100 usuarios y bloqueo en algunas cuentas institucionales. |
+| Media | Reabrir un lote del historial | Guardar también la plantilla y los campos para regenerar certificados (hoy solo la lista: ver ADR-012). |
+| Media | Borrar la cuenta desde la app | Hoy se pide por correo. |
 | Media | Aviso de caracteres no soportados | Cuando un nombre usa glifos que la fuente elegida no tiene. |
 | Baja | Proveedores de correo alternativos | Brevo o Resend detrás de la función de Vercel, si el cupo de Gmail no alcanza. |
 | Baja | i18n, PWA, modo oscuro | Sin fecha. |

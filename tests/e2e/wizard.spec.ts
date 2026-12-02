@@ -1,8 +1,12 @@
 import { test, expect } from '@playwright/test';
 import path from 'path';
+import { chooseUniautomateSender, mockSupabase, signIn } from './supabaseMock';
 
 test.describe('Generador de Certificados — Flujo E2E Completo', () => {
   test.beforeEach(async ({ page }) => {
+    // Con sesión: la sección de correo solo aparece para personas con cuenta
+    await signIn(page);
+    await mockSupabase(page);
     await page.goto('/#certificados');
   });
 
@@ -65,6 +69,10 @@ test.describe('Generador de Certificados — Flujo E2E Completo', () => {
 
     // Sección de envío por correo, disponible tras generar
     await expect(page.getByLabel('Asunto', { exact: true })).toBeVisible();
+    // Hasta elegir la cuenta remitente no aparecen los botones de envío
+    await expect(page.getByText('¿Desde qué cuenta quieres enviar los correos?')).toBeVisible();
+    await expect(page.locator('input[placeholder="tu.correo@ejemplo.com"]')).toHaveCount(0);
+    await chooseUniautomateSender(page);
     await expect(page.locator('input[placeholder="tu.correo@ejemplo.com"]')).toBeVisible();
     await expect(page.locator('button:has-text("Enviar prueba")')).toBeVisible();
 

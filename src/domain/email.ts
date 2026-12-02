@@ -1,4 +1,5 @@
 import {
+  EmailInlineImage,
   EmailCampaign,
   EmailCampaignSummary,
   EmailConfig,
@@ -70,6 +71,26 @@ export function ensureHtmlEmailBody(text: string): string {
     .join('');
 
   return paragraphs;
+}
+
+/** Identificador con el que el HTML del correo apunta a la imagen incrustada */
+export const INLINE_IMAGE_CID = 'imagen@uniautomate';
+/** Ancho máximo con el que se muestra la imagen en el correo */
+export const INLINE_IMAGE_DISPLAY_WIDTH = 600;
+
+/**
+ * Agrega la imagen arriba o debajo del cuerpo del correo. `src` es `cid:...` al enviar
+ * y un data URL en la vista previa.
+ */
+export function withInlineImage(
+  html: string,
+  image: Pick<EmailInlineImage, 'width' | 'position'>,
+  src: string
+): string {
+  const width = Math.min(Math.max(1, Math.round(image.width)), INLINE_IMAGE_DISPLAY_WIDTH);
+  const margin = image.position === 'top' ? '0 0 16px 0' : '16px 0 0 0';
+  const img = `<div style="margin: ${margin};"><img src="${escapeHtml(src)}" alt="" width="${width}" style="display: block; width: 100%; max-width: ${width}px; height: auto; border: 0;" /></div>`;
+  return image.position === 'top' ? img + html : html + img;
 }
 
 /**
@@ -158,6 +179,15 @@ export function getUnsentRecipients(campaign: EmailCampaign): Recipient[] {
 
 /** Límite diario de envío de Gmail para cuentas de Google Workspace (ventana móvil de 24 h) */
 export const DAILY_SEND_LIMIT = 2000;
+/** Límites aproximados de Gmail por día (los fija Google y pueden cambiar) */
+export const GMAIL_PERSONAL_DAILY_LIMIT = 500;
+export const GMAIL_WORKSPACE_DAILY_LIMIT = 2000;
+
+/** Gmail personal (@gmail.com) ~500 al día; una cuenta de Google Workspace (dominio propio) ~2000 */
+export function gmailDailyLimit(accountEmail: string): number {
+  const domain = accountEmail.trim().toLowerCase().split('@')[1] ?? '';
+  return domain === 'gmail.com' || domain === 'googlemail.com' ? GMAIL_PERSONAL_DAILY_LIMIT : GMAIL_WORKSPACE_DAILY_LIMIT;
+}
 export const DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export interface DailyQuotaSummary {

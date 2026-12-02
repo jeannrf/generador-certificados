@@ -41,6 +41,8 @@ export interface PersistedSession {
   mapping: any;
   recipients: any[];
   fileNamePattern?: string;
+  /** Archivo de la lista tal como se subió (para el historial de la cuenta) */
+  listFile?: { name: string; blob: Blob } | null;
   savedAt: number;
 }
 

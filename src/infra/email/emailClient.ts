@@ -114,6 +114,13 @@ export interface SendEmailParams {
     filename: string;
     base64: string;
   };
+  /** Imagen dentro del mensaje: el servidor la incrusta con el cid que usa el HTML */
+  inlineImage?: {
+    filename: string;
+    base64: string;
+  };
+  /** Token de sesión de Supabase: el servidor solo envía para personas con cuenta */
+  accessToken?: string;
 }
 
 /**
@@ -121,11 +128,13 @@ export interface SendEmailParams {
  */
 export async function sendEmail(
   params: SendEmailParams
-): Promise<{ ok: boolean; remainingQuota?: number; error?: string }> {
+): Promise<{ ok: boolean; remainingQuota?: number; limit?: number; error?: string }> {
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (params.accessToken) headers.Authorization = `Bearer ${params.accessToken}`;
     const response = await fetch(SEND_EMAIL_ENDPOINT, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         action: 'send',
         to: params.to.trim(),
@@ -134,6 +143,7 @@ export async function sendEmail(
         htmlBody: params.htmlBody,
         senderName: params.senderName || DEFAULT_EMAIL_CONFIG.senderName,
         attachment: params.attachment,
+        inlineImage: params.inlineImage,
       }),
     });
 
@@ -141,6 +151,8 @@ export async function sendEmail(
       const errorData = await response.json().catch(() => null);
       return {
         ok: false,
+        remainingQuota: typeof errorData?.remainingQuota === 'number' ? errorData.remainingQuota : undefined,
+        limit: typeof errorData?.limit === 'number' ? errorData.limit : undefined,
         error: errorData?.error || `Error HTTP ${response.status} al enviar correo a ${params.to}.`,
       };
     }
@@ -157,11 +169,28 @@ export async function sendEmail(
     return {
       ok: true,
       remainingQuota: data.remainingQuota,
+      limit: typeof data.limit === 'number' ? data.limit : undefined,
     };
   } catch (err: any) {
     return {
       ok: false,
       error: err?.message || `Fallo de red al enviar correo a ${params.to}.`,
     };
+  }
+}
+
+/** Cupo de hoy con el Gmail de Uniautomate (no gasta ningún envío). null si no se pudo leer. */
+export async function fetchAppQuota(accessToken: string): Promise<{ limit: number; remaining: number } | null> {
+  try {
+    const response = await fetch(SEND_EMAIL_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ action: 'quota' }),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.ok || typeof data.limit !== 'number' || typeof data.remainingQuota !== 'number') return null;
+    return { limit: data.limit, remaining: data.remainingQuota };
+  } catch {
+    return null;
   }
 }

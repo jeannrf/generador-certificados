@@ -109,6 +109,19 @@ export interface EmailConfig {
   htmlBody: string;
 }
 
+export type InlineImageMimeType = 'image/png' | 'image/jpeg' | 'image/gif';
+export type InlineImagePosition = 'top' | 'bottom';
+
+/** Imagen que se ve dentro del mensaje (banner o afiche), incrustada en el correo */
+export interface EmailInlineImage {
+  filename: string;
+  mimeType: InlineImageMimeType;
+  base64: string;
+  width: number;
+  height: number;
+  position: InlineImagePosition;
+}
+
 export type EmailDeliveryStatus = 'pending' | 'sending' | 'sent' | 'error' | 'skipped';
 
 export interface EmailDeliveryRecord {
@@ -143,6 +156,8 @@ export interface EmailCampaign {
   subject: string;
   recipients: Recipient[];
   records: Record<string, EmailDeliveryRecord>;
+  /** Lote del historial de la cuenta donde se registra el estado de cada correo */
+  historyBatchId?: string;
 }
 
 export interface EmailCampaignSummary {
