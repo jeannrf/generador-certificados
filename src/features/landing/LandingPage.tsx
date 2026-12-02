@@ -246,9 +246,11 @@ const RosterToCertificate: React.FC = () => {
 
 interface LandingPageProps {
   onSelectService: (service: Service) => void;
+  /** Botón de cuenta (iniciar sesión / historial); no aparece si la app no tiene cuentas */
+  accountMenu?: React.ReactNode;
 }
 
-export const LandingPage: React.FC<LandingPageProps> = ({ onSelectService }) => {
+export const LandingPage: React.FC<LandingPageProps> = ({ onSelectService, accountMenu }) => {
   const [openFaq, setOpenFaq] = useState<number | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -290,6 +292,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSelectService }) => 
             >
               Crear certificados
             </button>
+            {accountMenu}
             <button
               type="button"
               onClick={() => setMenuOpen((open) => !open)}

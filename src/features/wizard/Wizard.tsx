@@ -38,6 +38,8 @@ export const Wizard: React.FC = () => {
   const [tableData, setTableData] = useState<ParsedTableData | null>(null);
   const [mapping, setMapping] = useState<ColumnMapping>({ nameColumn: '' });
   const [recipients, setRecipients] = useState<Recipient[]>([]);
+  // Lista tal como se subió: se guarda en el historial si hay sesión
+  const [listFile, setListFile] = useState<{ name: string; blob: Blob } | null>(null);
   const [prereqModal, setPrereqModal] = useState<PrerequisiteNoticeModalInfo | null>(null);
 
   // Restaurar sesión al cargar la página (ante F5)
@@ -77,6 +79,7 @@ export const Wizard: React.FC = () => {
       if (saved.tableData) setTableData(saved.tableData);
       if (saved.mapping) setMapping(saved.mapping);
       if (saved.recipients && saved.recipients.length > 0) setRecipients(saved.recipients);
+      if (saved.listFile?.blob) setListFile(saved.listFile);
 
       if (!hasValidTemplate) {
         // Si no hay plantilla válida, forzar inicio en Paso 1
@@ -104,10 +107,11 @@ export const Wizard: React.FC = () => {
         tableData,
         mapping,
         recipients,
+        listFile,
       });
     }, 500);
     return () => clearTimeout(timer);
-  }, [currentStep, maxStepUnlocked, template, fields, tableData, mapping, recipients]);
+  }, [currentStep, maxStepUnlocked, template, fields, tableData, mapping, recipients, listFile]);
 
   // Alerta antes de salir si hay datos cargados
   useEffect(() => {
@@ -171,8 +175,9 @@ export const Wizard: React.FC = () => {
     });
   };
 
-  const handleDataLoaded = (data: ParsedTableData, newMapping: ColumnMapping) => {
+  const handleDataLoaded = (data: ParsedTableData, newMapping: ColumnMapping, file: File) => {
     setTableData(data);
+    setListFile({ name: file.name, blob: file });
     // Los campos de columna creados antes de tener la lista se asignan solos si coincide el nombre
     setFields((prev) => autoAssignColumns(prev, data.headers));
     setMapping(newMapping);
@@ -263,6 +268,7 @@ export const Wizard: React.FC = () => {
     setFields([]);
     setTableData(null);
     setRecipients([]);
+    setListFile(null);
   };
 
   return (
@@ -319,6 +325,7 @@ export const Wizard: React.FC = () => {
             onClearData={() => {
               setTableData(null);
               setRecipients([]);
+              setListFile(null);
             }}
             fields={fields}
             onFieldsChange={setFields}
@@ -343,6 +350,7 @@ export const Wizard: React.FC = () => {
             recipients={recipients}
             template={template}
             fields={fields}
+            listFile={listFile}
             onBack={() => setCurrentStep(4)}
             onResetAll={handleResetAll}
           />

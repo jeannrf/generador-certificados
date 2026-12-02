@@ -10,7 +10,22 @@ export const LIMITS = {
   filename: 150,
   /** Bytes del PDF ya decodificado; el cuerpo de una función de Vercel no puede pasar de 4.5 MB */
   attachmentBytes: 3 * 1024 * 1024,
+  /** Bytes de la imagen incrustada; el navegador la reduce antes de enviarla */
+  inlineImageBytes: 1024 * 1024,
 };
+
+/** Identificador fijo de la imagen incrustada: el HTML la muestra con src="cid:imagen@uniautomate" */
+export const INLINE_IMAGE_CID = 'imagen@uniautomate';
+
+/** El tipo se deduce de los primeros bytes, no de lo que diga el navegador */
+function detectImageType(bytes: Buffer): 'image/png' | 'image/jpeg' | 'image/gif' | null {
+  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.subarray(0, 4).toString('latin1') === 'GIF8') return 'image/gif';
+  return null;
+}
+
+const IMAGE_EXTENSION = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif' } as const;
 
 export const DEFAULT_DAILY_LIMIT_PER_IP = 600;
 
@@ -67,6 +82,7 @@ export interface ValidEmailRequest {
   html: string;
   senderName: string;
   attachment?: { filename: string; content: Buffer };
+  inlineImage?: { filename: string; content: Buffer; contentType: 'image/png' | 'image/jpeg' | 'image/gif' };
 }
 
 export type ValidationResult = { ok: true; value: ValidEmailRequest } | { ok: false; error: string };
@@ -114,7 +130,29 @@ export function validateEmailRequest(body: unknown, defaultSender: string): Vali
     attachment = { filename, content };
   }
 
-  return { ok: true, value: { to, subject, html, senderName, attachment } };
+  let inlineImage: ValidEmailRequest['inlineImage'];
+  if (b.inlineImage !== undefined && b.inlineImage !== null) {
+    const img = b.inlineImage as Record<string, unknown>;
+    const base64 = typeof img.base64 === 'string' ? img.base64 : '';
+    if (!base64 || (base64.length * 3) / 4 > LIMITS.inlineImageBytes + 3) {
+      return { ok: false, error: 'La imagen supera 1 MB.' };
+    }
+    const content = Buffer.from(base64, 'base64');
+    const contentType = detectImageType(content);
+    if (!contentType) return { ok: false, error: 'La imagen debe ser PNG, JPG o GIF.' };
+    // Vercel corta los cuerpos de más de 4.5 MB: PDF e imagen juntos deben caber
+    if (attachment && attachment.content.length + content.length > LIMITS.attachmentBytes) {
+      return { ok: false, error: 'El certificado y la imagen juntos superan los 3 MB.' };
+    }
+    const base = (typeof img.filename === 'string' ? img.filename : '')
+      .replace(/[\r\n/\\"]/g, '')
+      .replace(/\.[^.]*$/, '')
+      .trim()
+      .slice(0, 100);
+    inlineImage = { filename: `${base || 'imagen'}.${IMAGE_EXTENSION[contentType]}`, content, contentType };
+  }
+
+  return { ok: true, value: { to, subject, html, senderName, attachment, inlineImage } };
 }
 
 /**

@@ -9,6 +9,9 @@ import { ParsedTableData } from '../../infra/parsers';
 import { validateRecipients } from '../../domain/validation';
 import { summarizeCampaign } from '../../domain/email';
 import { loadCampaign } from '../../infra/email/campaignStorage';
+import { batchTitle, buildMailRows } from '../../domain/history';
+import { Recipient } from '../../domain/types';
+import { useAuth } from '../auth/AuthProvider';
 import { Users, Send, ChevronLeft, ChevronDown, AlertCircle, CheckCircle2, History } from 'lucide-react';
 
 type MailerStep = 1 | 2;
@@ -27,6 +30,20 @@ export const MailerWizard: React.FC = () => {
   const [tableData, setTableData] = useState<ParsedTableData | null>(null);
   const [mapping, setMapping] = useState<ColumnMapping>({ nameColumn: '' });
   const [showInvalid, setShowInvalid] = useState(false);
+  // Lista tal como se subió: se guarda en el historial al enviar
+  const [listFile, setListFile] = useState<{ name: string; blob: Blob } | null>(null);
+  const { history } = useAuth();
+
+  /** Crea el lote del historial al empezar el envío (una fila por persona de la lista enviada) */
+  const ensureBatch = async (targets: Recipient[]): Promise<string | null> => {
+    if (!history) return null;
+    return history.createBatch({
+      kind: 'mail',
+      title: batchTitle('mail', listFile?.name, new Date()),
+      listFile,
+      rows: buildMailRows(targets),
+    });
+  };
 
   const recipients = useMemo(() => {
     if (!tableData || !mapping.emailColumn) return [];
@@ -100,15 +117,17 @@ export const MailerWizard: React.FC = () => {
             variant="mail"
             tableData={tableData}
             mapping={mapping}
-            onDataLoaded={(data, newMapping) => {
+            onDataLoaded={(data, newMapping, file) => {
               setTableData(data);
               setMapping(newMapping);
+              setListFile({ name: file.name, blob: file });
             }}
             onMappingChange={setMapping}
             onContinue={() => setCurrentStep(2)}
             onClearData={() => {
               setTableData(null);
               setMapping({ nameColumn: '' });
+              setListFile(null);
             }}
           />
         )}
@@ -207,7 +226,7 @@ export const MailerWizard: React.FC = () => {
               </Card>
             )}
 
-            <EmailDispatcherSection variant="mail" recipients={validRecipients} />
+            <EmailDispatcherSection variant="mail" recipients={validRecipients} history={{ ensureBatch }} />
           </div>
         )}
       </main>

@@ -8,7 +8,9 @@ import {
   getUnsentRecipients,
   getCampaignRecords,
   summarizeDailyQuota,
+  gmailDailyLimit,
   DAILY_WINDOW_MS,
+  withInlineImage,
 } from '../src/domain/email';
 import { uint8ArrayToBase64 } from '../src/infra/email/emailClient';
 import { Recipient, EmailDeliveryRecord, EmailCampaign } from '../src/domain/types';
@@ -165,5 +167,31 @@ describe('Domain - Daily send quota', () => {
 
   it('should have full quota and no release time when nothing was sent', () => {
     expect(summarizeDailyQuota([], now, 2000)).toEqual({ limit: 2000, sent: 0, remaining: 2000, nextReleaseAt: undefined });
+  });
+});
+
+describe('gmailDailyLimit', () => {
+  it('Gmail personal ~500 al día; cuenta con dominio propio (Workspace) ~2000', () => {
+    expect(gmailDailyLimit('ana@gmail.com')).toBe(500);
+    expect(gmailDailyLimit(' Ana@GoogleMail.com ')).toBe(500);
+    expect(gmailDailyLimit('coordinacion@instituto.edu.pe')).toBe(2000);
+  });
+});
+
+describe('withInlineImage', () => {
+  it('pone la imagen arriba o debajo del texto, con ancho máximo de 600 px', () => {
+    const top = withInlineImage('<p>Hola</p>', { width: 1200, position: 'top' }, 'cid:imagen@uniautomate');
+    expect(top.startsWith('<div')).toBe(true);
+    expect(top.endsWith('<p>Hola</p>')).toBe(true);
+    expect(top).toContain('src="cid:imagen@uniautomate"');
+    expect(top).toContain('width="600"');
+
+    const bottom = withInlineImage('<p>Hola</p>', { width: 320, position: 'bottom' }, 'cid:x');
+    expect(bottom.startsWith('<p>Hola</p>')).toBe(true);
+    expect(bottom).toContain('width="320"');
+  });
+
+  it('escapa el src', () => {
+    expect(withInlineImage('', { width: 10, position: 'top' }, '"><script>')).not.toContain('<script>');
   });
 });

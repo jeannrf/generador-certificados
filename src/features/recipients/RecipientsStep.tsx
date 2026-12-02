@@ -12,7 +12,8 @@ import { FileSpreadsheet, AlertCircle, AlertTriangle, RefreshCw, Trash2, QrCode,
 interface RecipientsStepProps {
   tableData: ParsedTableData | null;
   mapping: ColumnMapping;
-  onDataLoaded: (data: ParsedTableData, mapping: ColumnMapping) => void;
+  /** `file`: el archivo tal como se subió, para guardarlo en el historial de la cuenta */
+  onDataLoaded: (data: ParsedTableData, mapping: ColumnMapping, file: File) => void;
   onMappingChange: (mapping: ColumnMapping) => void;
   onBack?: () => void;
   onContinue: () => void;
@@ -85,7 +86,7 @@ export const RecipientsStep: React.FC<RecipientsStepProps> = ({
         emailColumn: detected.emailCol,
       };
 
-      onDataLoaded(parsed, newMapping);
+      onDataLoaded(parsed, newMapping, file);
     } catch (err) {
       setError(`Error al leer el archivo: ${err instanceof Error ? err.message : String(err)}`);
     }

@@ -174,3 +174,16 @@ describe('Subida a Drive guardada', () => {
     expect(loadDriveBatch('tpl::a,b')?.uploaded).toEqual([]);
   });
 });
+
+describe('registro de envíos por cuenta', () => {
+  it('cada cuenta de Gmail propia lleva su propio conteo, separado del general', () => {
+    // Cada prueba empieza con un almacenamiento vacío (beforeEach)
+    recordSentEmail('Jefa@Instituto.edu.pe');
+    recordSentEmail('jefa@instituto.edu.pe');
+    recordSentEmail('otra@gmail.com');
+    expect(loadSendLog('JEFA@instituto.edu.pe')).toHaveLength(2);
+    expect(loadSendLog('otra@gmail.com')).toHaveLength(1);
+    expect(loadSendLog()).toHaveLength(0);
+  });
+});
+

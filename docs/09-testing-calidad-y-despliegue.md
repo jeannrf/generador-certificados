@@ -5,8 +5,8 @@
 | Nivel | Herramienta | Qué cubre | Meta |
 |---|---|---|---|
 | Unitarias | Vitest | Dominio, composición de PDF (incluida la comparación con el compositor antiguo), fuentes, Drive, QR, deshacer, lectura de listas (CSV, Excel, TXT), ZIP y datos guardados en el navegador | Todo cambio de dominio con su prueba |
-| Integración | Vitest | `/api/send-email` completo con Gmail simulado (`sendEmailCore.test.ts`), cliente de correo contra `fetch` simulado y la cadena lista → validación → PDF → ZIP (`generationPipeline.test.ts`) | Cada regla del servidor con su prueba |
-| E2E | Playwright | Flujo completo, multipágina, fuentes, atajos del editor, columnas, Drive con Google simulado, envío de correos (prueba, envío masivo, fallo con reintento y reanudación tras recargar) y recuperación de la sesión | Flujos principales en verde |
+| Integración | Vitest | `/api/send-email` completo con Gmail y Supabase simulados, incluidos sesión y cupo por usuario (`sendEmailCore.test.ts`), mensaje MIME para el Gmail propio (`gmailClient.test.ts`), reglas del historial (`history.test.ts`), cliente de correo contra `fetch` simulado y la cadena lista → validación → PDF → ZIP (`generationPipeline.test.ts`) | Cada regla del servidor con su prueba |
+| E2E | Playwright | Flujo completo, multipágina, fuentes, atajos del editor, columnas, Drive con Google simulado, envío de correos (prueba, envío masivo, fallo con reintento y reanudación tras recargar, exigencia de sesión), historial (guardado al generar y página de historial, con Supabase simulado en `tests/e2e/supabaseMock.ts`) y recuperación de la sesión | Flujos principales en verde |
 | Rendimiento | Vitest | 300 certificados de 3 páginas sin reconstruir la plantilla | Dentro del test de `pdfComposer` |
 
 `npm run test:coverage` mide la cobertura de la lógica (`src/domain`, `src/infra`, `src/shared`, `api`) y deja el reporte en `coverage/`. Los componentes de React se prueban con los E2E.
@@ -33,7 +33,7 @@
 4. `npm run build`
 5. `npm run test:e2e` (Playwright, Chromium)
 
-Los E2E levantan Vite en el puerto 5174 con un `VITE_GOOGLE_CLIENT_ID` falso y simulan Google por completo (inicio de sesión, Drive). La fusión a `main` exige el CI en verde.
+Los E2E levantan Vite en el puerto 5199 con un `VITE_GOOGLE_CLIENT_ID` y un Supabase falsos (`https://e2e.supabase.co`), y simulan Google y Supabase por completo. La sesión se inyecta en `localStorage` como la guarda supabase-js. La fusión a `main` exige el CI en verde.
 
 ## Despliegue
 
@@ -41,6 +41,9 @@ Los E2E levantan Vite en el puerto 5174 con un `VITE_GOOGLE_CLIENT_ID` falso y s
 - **Variables de entorno** (Vercel → Settings → Environment Variables):
   - `VITE_GOOGLE_CLIENT_ID` (tipo *Config*, todos los entornos): ID de cliente OAuth, público.
   - `GMAIL_USER` y `GMAIL_APP_PASSWORD` (tipo *Secret*): cuenta que envía los correos.
+  - `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY` (tipo *Config*, todos los entornos) y `SUPABASE_SECRET_KEY` (tipo *Secret*, Production y Preview).
+  - Opcionales: `EMAIL_DAILY_LIMIT_PER_USER` y `EMAIL_DAILY_LIMIT_PER_IP`.
+- **Supabase**: el esquema está en `supabase/migrations/` (pegar en el SQL Editor). `.github/workflows/supabase-keepalive.yml` evita que el plan gratuito pause el proyecto; necesita los secretos de repositorio `SUPABASE_URL` y `SUPABASE_PUBLISHABLE_KEY`.
 - Las variables `VITE_*` se incrustan al compilar: tras cambiarlas hay que volver a desplegar.
 - En local: copiar `.env.example` a `.env.local`.
 

@@ -61,12 +61,14 @@
     <main>
       <div class="wrap">
         <h1>Política de privacidad</h1>
-        <p class="updated">Última actualización: 27 de octubre de 2026</p>
+        <p class="updated">Última actualización: 17 de noviembre de 2026</p>
 
         <div class="summary">
           <ul>
-            <li>Tus plantillas, listas y certificados se procesan <strong>en tu navegador</strong>. No los guardamos en ningún servidor.</li>
+            <li>Tus plantillas y certificados se procesan <strong>en tu navegador</strong>. Los PDF nunca se guardan en nuestros servidores.</li>
+          <li>La cuenta es <strong>opcional</strong>. Si inicias sesión, guardamos tu historial: la lista que subiste y el resultado de cada persona (si se generó su certificado y si le llegó el correo).</li>
             <li>Si conectas Google Drive, la app <strong>solo puede ver y modificar los archivos que ella misma crea</strong>, no el resto de tu Drive.</li>
+          <li>Si envías desde tu cuenta de Gmail, la app <strong>solo puede enviar correos</strong>: no puede leer, borrar ni ver tu bandeja.</li>
             <li>No vendemos, compartimos ni usamos tus datos para publicidad.</li>
           </ul>
         </div>
@@ -83,7 +85,19 @@
         <ul>
           <li>
             <strong>Plantillas y listas de participantes</strong> (nombres, correos y otras columnas que subas): se leen y
-            procesan en tu navegador para generar los certificados. No se envían a nuestros servidores.
+            procesan en tu navegador para generar los certificados. Sin cuenta, no salen de tu navegador.
+          </li>
+          <li>
+            <strong>Historial (solo si inicias sesión)</strong>: guardamos en Supabase, nuestro proveedor de base de datos,
+            el archivo de la lista tal como lo subiste, el nombre y el correo de cada fila, si se generó su certificado
+            (y el motivo si no), el enlace de su PDF en tu Google Drive y el estado de su correo. También guardamos el
+            nombre de la plantilla, el de la carpeta de Drive, el asunto del envío y la cuenta desde la que enviaste.
+            <strong>No guardamos los PDF ni el contenido de los mensajes.</strong> Solo tú puedes ver tu historial. Puedes
+            eliminar cada lote desde la página de historial, y se borran su detalle y su lista.
+          </li>
+          <li>
+            <strong>Tu cuenta</strong>: al iniciar sesión con Google recibimos tu nombre, tu correo y un identificador de
+            tu cuenta de Google. Los usamos solo para tu sesión y tu historial.
           </li>
           <li>
             <strong>Progreso y configuración</strong> (la sesión en curso, la configuración de correos y el registro de envíos):
@@ -96,7 +110,7 @@
           </li>
         </ul>
 
-        <h2>3. Google Drive y datos de Google</h2>
+        <h2>3. Google Drive, Gmail y datos de Google</h2>
         <p>
           La opción "Guardar en mi Google Drive" usa el inicio de sesión de Google y pide un único permiso:
           <code>drive.file</code>. Con él, la app solo puede crear archivos y acceder a los que ella misma creó. No puede
@@ -116,21 +130,37 @@
           Los archivos creados siguen siendo tuyos y puedes borrarlos o dejar de compartirlos desde Google Drive.
         </p>
         <p>
+          La opción "Enviar desde tu cuenta de Gmail" pide el permiso <code>gmail.send</code> y tu dirección de correo.
+          Con ellos la app solo puede enviar los correos que tú lanzas, desde la cuenta que elijas en la ventana de
+          Google (puede ser distinta de la que usas para iniciar sesión). No puede leer, buscar ni borrar tus correos.
+          Como el envío lo hace tu cuenta, queda una copia en tu carpeta "Enviados" y cuenta para tu límite diario de
+          Gmail. El token se mantiene solo en la memoria de la página, igual que el de Drive.
+        </p>
+        <p>
           El uso y la transferencia que hace Uniautomate de la información recibida de las API de Google cumple la
           <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">Política de datos de usuario de los servicios de las API de Google</a>,
           incluidos los requisitos de uso limitado.
         </p>
 
         <h2>4. Envío de correos</h2>
-        <p>
-          Cuando envías los certificados o correos por email, el destinatario, el asunto, el mensaje y el PDF adjunto se envían
-          a nuestra función en Vercel, que los entrega a través de Gmail. Esa función no guarda el contenido; como en
-          cualquier envío por Gmail, queda una copia en la carpeta "Enviados" de la cuenta de Gmail que envía el correo.
-        </p>
+        <p>Para enviar correos hay que iniciar sesión. Puedes elegir desde dónde salen:</p>
+        <ul>
+          <li>
+            <strong>Gmail de Uniautomate</strong>: el destinatario, el asunto, el mensaje y el PDF adjunto se envían a
+            nuestra función en Vercel, que los entrega con la cuenta de Gmail de Uniautomate. La función no guarda el
+            contenido; solo cuenta cuántos correos envías al día para aplicar el límite por cuenta. Queda una copia en la
+            carpeta "Enviados" de esa cuenta de Gmail.
+          </li>
+          <li>
+            <strong>Tu cuenta de Gmail</strong>: el correo va directo de tu navegador a Gmail, sin pasar por nuestros
+            servidores.
+          </li>
+        </ul>
 
         <h2>5. Servicios de terceros</h2>
         <ul>
           <li><strong>Vercel</strong>: aloja la app y la función de envío de correos.</li>
+          <li><strong>Supabase</strong>: cuentas de usuario, base de datos del historial y archivos de las listas, en servidores en Estados Unidos.</li>
           <li><strong>Google</strong>: inicio de sesión, Google Drive, Gmail y Google Fonts.</li>
           <li><strong>jsDelivr / Fontsource</strong>: descarga de las fuentes tipográficas que eliges para los certificados.</li>
         </ul>
@@ -141,13 +171,13 @@
           <li>No vendemos ni alquilamos datos.</li>
           <li>No usamos tus datos ni los de Google para publicidad.</li>
           <li>No usamos los datos de Google Drive para entrenar modelos de inteligencia artificial.</li>
-          <li>No creamos cuentas ni perfiles de usuario.</li>
+          <li>No guardamos los PDF de los certificados ni el texto de los correos.</li>
         </ul>
 
         <h2>7. Cambios</h2>
         <p>
-          Si esta política cambia, actualizaremos la fecha al inicio de esta página. Si en el futuro la app guarda datos en
-          servidores (por ejemplo, para cuentas de usuario), lo indicaremos aquí antes de hacerlo.
+          Si esta política cambia, actualizaremos la fecha al inicio de esta página. Para borrar tu cuenta y todo tu
+          historial, escríbenos al correo de la sección 1.
         </p>
       </div>
     </main>

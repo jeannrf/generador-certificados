@@ -4,6 +4,7 @@ import {
   EmailConfig,
   EmailCampaign,
   EmailDeliveryRecord,
+  EmailInlineImage,
 } from '../../domain/types';
 import { Card } from '../../ui/Card';
 import { Button } from '../../ui/Button';
@@ -16,6 +17,7 @@ import {
   loadEmailConfigFromStorage,
   saveEmailConfigToStorage,
   EmailConfigVariant,
+  fetchAppQuota,
 } from '../../infra/email/emailClient';
 import { saveCampaign, loadCampaign, clearCampaign } from '../../infra/email/campaignStorage';
 import { loadSendLog, recordSentEmail } from '../../infra/email/sendLog';
@@ -28,8 +30,18 @@ import {
   summarizeCampaign,
   getUnsentRecipients,
   summarizeDailyQuota,
+  gmailDailyLimit,
+  withInlineImage,
+  INLINE_IMAGE_CID,
 } from '../../domain/email';
+import { inlineImageDataUrl, loadInlineImage, saveInlineImage } from '../../infra/email/inlineImage';
+import { InlineImageField } from './InlineImageField';
 import { triggerDownload } from '../../infra/zipExporter';
+import { buildMimeMessage } from '../../infra/email/gmailClient';
+import { APP_SENDER, buildEmailUpdates } from '../../domain/history';
+import { useAuth } from '../auth/AuthProvider';
+import { GoogleSignInButton } from '../auth/GoogleSignInButton';
+import { useGmailSender } from './useGmailSender';
 import {
   Send,
   CheckCircle2,
@@ -57,7 +69,33 @@ interface EmailDispatcherSectionProps {
   buildAttachment?: (recipient: Recipient) => Promise<EmailAttachmentFile>;
   /** Variables adicionales que se ofrecen para insertar (p. ej. 'enlace' al PDF en Drive) */
   extraVariables?: string[];
+  /** Registro en el historial de la cuenta: devuelve el lote donde guardar el estado de cada correo */
+  history?: { ensureBatch: (targets: Recipient[]) => Promise<string | null> };
 }
+
+type SenderMode = 'app' | 'gmail';
+const SENDER_MODE_KEY = 'email_sender_mode_v1';
+
+/** null hasta que la persona elige: la primera vez se le pregunta desde qué cuenta enviar */
+function loadSenderMode(): SenderMode | null {
+  try {
+    const saved = localStorage.getItem(SENDER_MODE_KEY);
+    return saved === 'gmail' || saved === 'app' ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSenderMode(mode: SenderMode) {
+  try {
+    localStorage.setItem(SENDER_MODE_KEY, mode);
+  } catch {
+    // sin almacenamiento: se elige de nuevo la próxima vez
+  }
+}
+
+/** Guardar el estado de los correos en el historial cada pocos segundos, no tras cada envío */
+const HISTORY_FLUSH_MS = 4000;
 
 // Pausa entre correos para respetar el ritmo de Gmail
 const SEND_DELAY_MS = 1500;
@@ -122,11 +160,57 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
   variant = 'certificates',
   buildAttachment,
   extraVariables = [],
+  history,
 }) => {
   const copy = COPY[variant];
+  const auth = useAuth();
+  // Con cuentas activas, enviar exige iniciar sesión (el servidor también lo exige)
+  const needsSignIn = auth.status === 'signedOut' || auth.status === 'loading';
+  const [senderMode, setSenderModeState] = useState<SenderMode | null>(() => loadSenderMode());
+  const setSenderMode = (mode: SenderMode) => {
+    setSenderModeState(mode);
+    saveSenderMode(mode);
+  };
+  const gmail = useGmailSender(senderMode === 'gmail', auth.user?.email || undefined);
+  // Cupo de hoy con el Gmail de Uniautomate (lo informa el servidor; es por persona)
+  const [appQuota, setAppQuotaState] = useState<{ limit: number; remaining: number } | null>(null);
+  const appQuotaRef = useRef(appQuota);
+  const setAppQuota = (quota: { limit: number; remaining: number }) => {
+    appQuotaRef.current = quota;
+    setAppQuotaState(quota);
+  };
+  // Con la cuenta propia, el conteo local es por cuenta de Gmail
+  const gmailAccount = senderMode === 'gmail' ? gmail.account : null;
+  useEffect(() => {
+    // Se consulta aunque aún no se haya elegido: la opción muestra el límite antes de elegir
+    if (auth.status !== 'signedIn') return;
+    let active = true;
+    auth.getAccessToken().then(async (token) => {
+      const quota = token ? await fetchAppQuota(token) : null;
+      if (active && quota) setAppQuota(quota);
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auth.status, auth.user?.id]);
+  const historyRepoRef = useRef(auth.history);
+  historyRepoRef.current = auth.history;
+  const dirtyRecordsRef = useRef<Set<string>>(new Set());
+  const flushTimerRef = useRef<number | null>(null);
   // Configuración cargada desde localStorage (abierta por defecto)
   const [config, setConfig] = useState<EmailConfig>(() => loadEmailConfigFromStorage(variant));
   const [isConfigOpen, setIsConfigOpen] = useState(true);
+  // Imagen dentro del mensaje: solo en el envío de correos simples
+  const allowsImage = variant === 'mail';
+  const [inlineImage, setInlineImageState] = useState<EmailInlineImage | null>(() =>
+    allowsImage ? loadInlineImage() : null
+  );
+  const [imageNotSaved, setImageNotSaved] = useState(false);
+  const setInlineImage = (image: EmailInlineImage | null) => {
+    setInlineImageState(image);
+    setImageNotSaved(!saveInlineImage(image));
+  };
   const [emailViewMode, setEmailViewMode] = useState<'write' | 'preview'>('write');
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -160,7 +244,7 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
   const [testSentTo, setTestSentTo] = useState<string | null>(null);
   useEffect(() => {
     setTestSentTo(null);
-  }, [config.subject, config.htmlBody, config.senderName]);
+  }, [config.subject, config.htmlBody, config.senderName, inlineImage]);
 
   // Acción irreversible esperando confirmación del usuario
   const [pendingAction, setPendingAction] = useState<
@@ -191,7 +275,10 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
   const [runProgress, setRunProgress] = useState({ current: 0, total: 0 });
   const [currentRecipientName, setCurrentRecipientName] = useState<string>();
   // Correos enviados con éxito en las últimas 24 h (cupo diario de Gmail)
-  const [sendLog, setSendLog] = useState<number[]>(() => loadSendLog());
+  const [sendLog, setSendLog] = useState<number[]>([]);
+  useEffect(() => {
+    setSendLog(gmailAccount ? loadSendLog(gmailAccount) : []);
+  }, [gmailAccount]);
   const [autoPauseReason, setAutoPauseReason] = useState<string | null>(null);
   const [resultsFilter, setResultsFilter] = useState<ResultsFilter>('all');
 
@@ -200,9 +287,10 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
 
   // Refrescar el cupo cada minuto para que se liberen los envíos que cumplen 24 h
   useEffect(() => {
-    const timer = setInterval(() => setSendLog(loadSendLog()), 60_000);
+    if (!gmailAccount) return;
+    const timer = setInterval(() => setSendLog(loadSendLog(gmailAccount)), 60_000);
     return () => clearInterval(timer);
-  }, []);
+  }, [gmailAccount]);
 
   // Avisar antes de cerrar o recargar mientras se están enviando correos
   useEffect(() => {
@@ -220,8 +308,76 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
     saveEmailConfigToStorage(config, variant);
   }, [config, variant]);
 
+  /**
+   * Envía un correo ya personalizado por el remitente elegido: el Gmail de Uniautomate (función del servidor,
+   * exige sesión) o el Gmail de la propia persona (API de Gmail desde el navegador).
+   */
+  const deliver = async (
+    to: string,
+    rec: Recipient,
+    attachmentFile?: EmailAttachmentFile
+  ): Promise<{ ok: boolean; error?: string; remainingQuota?: number }> => {
+    const subject = interpolateEmailVariables(config.subject, rec);
+    // Los datos de la lista se escapan igual que en la vista previa: lo que se ve es lo que llega
+    const body = ensureHtmlEmailBody(interpolateEmailVariables(config.htmlBody, rec, { escapeForHtml: true }));
+    const image = allowsImage ? inlineImage : null;
+    const html = image ? withInlineImage(body, image, `cid:${INLINE_IMAGE_CID}`) : body;
+
+    if (senderMode === 'gmail') {
+      const sender = gmail.sender.current;
+      if (!sender || !gmail.account) return { ok: false, error: 'Conecta tu cuenta de Gmail para enviar.' };
+      return sender.send(
+        buildMimeMessage({
+          from: { name: config.senderName, email: gmail.account },
+          to,
+          subject,
+          html,
+          attachment: attachmentFile && { filename: attachmentFile.fileName, bytes: attachmentFile.pdfBytes },
+          inlineImage: image
+            ? { filename: image.filename, mimeType: image.mimeType, base64: image.base64, cid: INLINE_IMAGE_CID }
+            : undefined,
+        })
+      );
+    }
+
+    const result = await sendEmail({
+      to,
+      subject,
+      htmlBody: html,
+      senderName: config.senderName,
+      attachment: attachmentFile && {
+        filename: attachmentFile.fileName,
+        base64: uint8ArrayToBase64(attachmentFile.pdfBytes),
+      },
+      inlineImage: image ? { filename: image.filename, base64: image.base64 } : undefined,
+      accessToken: (await auth.getAccessToken()) ?? undefined,
+    });
+    if (typeof result.remainingQuota === 'number') {
+      setAppQuota({ limit: result.limit ?? appQuotaRef.current?.limit ?? 0, remaining: result.remainingQuota });
+    }
+    return result;
+  };
+
+  /** Con "Mi cuenta de Gmail", renueva el permiso dentro del clic (la ventana de Google solo se abre en un clic) */
+  const ensureSenderReady = async (): Promise<string | null> => {
+    if (!senderMode) return 'Elige desde qué cuenta enviar.';
+    if (senderMode !== 'gmail') return null;
+    if (!gmail.account) return 'Conecta tu cuenta de Gmail para enviar.';
+    try {
+      await gmail.ensureToken();
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'No se pudo renovar el acceso a tu Gmail.';
+    }
+  };
+
   // Enviar correo de prueba unitario ("pon tu correo y prueba")
   const handleSendTestEmail = async () => {
+    const senderProblem = await ensureSenderReady();
+    if (senderProblem) {
+      setTestFeedback({ type: 'error', text: senderProblem });
+      return;
+    }
     if (!testEmail.trim() || !testEmail.includes('@')) {
       setTestFeedback({
         type: 'error',
@@ -261,26 +417,11 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
 
       const attachmentFile = buildAttachment ? await buildAttachment(testRecWithTargetEmail) : undefined;
 
-      const interpolatedSubject = interpolateEmailVariables(config.subject, testRecWithTargetEmail);
-      // Los datos de la lista se escapan igual que en la vista previa: lo que se ve es lo que llega
-      const interpolatedBody = interpolateEmailVariables(config.htmlBody, testRecWithTargetEmail, {
-        escapeForHtml: true,
-      });
-
-      // 2. Enviar con Gmail a través de /api/send-email
-      const result = await sendEmail({
-        to: testEmail.trim(),
-        subject: interpolatedSubject,
-        htmlBody: ensureHtmlEmailBody(interpolatedBody),
-        senderName: config.senderName,
-        attachment: attachmentFile && {
-          filename: attachmentFile.fileName,
-          base64: uint8ArrayToBase64(attachmentFile.pdfBytes),
-        },
-      });
+      // 2. Enviar con el remitente elegido
+      const result = await deliver(testEmail.trim(), testRecWithTargetEmail, attachmentFile);
 
       if (result.ok) {
-        setSendLog(recordSentEmail());
+        if (gmailAccount) setSendLog(recordSentEmail(gmailAccount));
         setTestSentTo(testEmail.trim());
         setTestFeedback({
           type: 'success',
@@ -309,6 +450,43 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
     else clearCampaign(variant);
   };
 
+  /** Guarda en el historial los correos que cambiaron desde la última vez */
+  const flushHistory = async () => {
+    if (flushTimerRef.current !== null) {
+      window.clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    const camp = campaignRef.current;
+    const repo = historyRepoRef.current;
+    if (!camp?.historyBatchId || !repo || dirtyRecordsRef.current.size === 0) return;
+    const ids = [...dirtyRecordsRef.current];
+    dirtyRecordsRef.current.clear();
+    const records = ids.map((id) => camp.records[id]).filter(Boolean);
+    try {
+      await repo.saveEmailStatuses(camp.historyBatchId, buildEmailUpdates(camp.recipients, records));
+    } catch (err) {
+      // Se reintenta con el próximo guardado; el envío no se detiene por el historial
+      ids.forEach((id) => dirtyRecordsRef.current.add(id));
+      console.warn('No se pudo guardar el estado de los correos en el historial:', err);
+    }
+  };
+
+  const scheduleHistoryFlush = (recipientId: string) => {
+    dirtyRecordsRef.current.add(recipientId);
+    if (flushTimerRef.current === null) {
+      flushTimerRef.current = window.setTimeout(() => void flushHistory(), HISTORY_FLUSH_MS);
+    }
+  };
+
+  // Al salir de la pantalla, guardar lo pendiente
+  useEffect(
+    () => () => {
+      void flushHistory();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
   const setRecord = (record: EmailDeliveryRecord) => {
     const current = campaignRef.current;
     if (!current) return;
@@ -317,6 +495,25 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
       updatedAt: new Date().toISOString(),
       records: { ...current.records, [record.recipientId]: record },
     });
+    scheduleHistoryFlush(record.recipientId);
+  };
+
+  /** Asocia el envío a un lote del historial (sin frenar el envío si falla) */
+  const linkHistory = async (targets: Recipient[]) => {
+    const repo = historyRepoRef.current;
+    if (!history || !repo) return;
+    try {
+      const batchId = await history.ensureBatch(targets);
+      const current = campaignRef.current;
+      if (!batchId || !current) return;
+      commitCampaign({ ...current, historyBatchId: batchId });
+      await repo.saveEmailSender(batchId, senderMode === 'gmail' ? gmail.account ?? '' : APP_SENDER, config.subject);
+      // Lo enviado mientras se creaba el lote también se guarda
+      Object.keys(campaignRef.current?.records ?? {}).forEach((id) => dirtyRecordsRef.current.add(id));
+      await flushHistory();
+    } catch (err) {
+      console.warn('No se pudo registrar el envío en el historial:', err);
+    }
   };
 
   const ensureValidConfig = (): boolean => {
@@ -334,18 +531,7 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
   const sendOne = async (rec: Recipient): Promise<{ ok: boolean; error?: string; remainingQuota?: number }> => {
     try {
       const attachmentFile = buildAttachment ? await buildAttachment(rec) : undefined;
-      return await sendEmail({
-        to: rec.email!.trim(),
-        subject: interpolateEmailVariables(config.subject, rec),
-        htmlBody: ensureHtmlEmailBody(
-          interpolateEmailVariables(config.htmlBody, rec, { escapeForHtml: true })
-        ),
-        senderName: config.senderName,
-        attachment: attachmentFile && {
-          filename: attachmentFile.fileName,
-          base64: uint8ArrayToBase64(attachmentFile.pdfBytes),
-        },
-      });
+      return await deliver(rec.email!.trim(), rec, attachmentFile);
     } catch (err: any) {
       return { ok: false, error: err?.message || 'Error desconocido' };
     }
@@ -367,13 +553,26 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
       }
       if (isCancelledRef.current) break;
 
-      // Sin cupo diario: pausar en vez de gastar intentos que Gmail rechazaría
-      const quota = summarizeDailyQuota(loadSendLog());
-      if (quota.remaining <= 0) {
+      // Sin cupo de hoy en la cuenta de Uniautomate: pausar (el servidor rechazaría el resto)
+      if (senderMode === 'app' && appQuotaRef.current && appQuotaRef.current.remaining <= 0) {
         isPausedRef.current = true;
         setRunStatus('paused');
         setAutoPauseReason(
-          `Llegaste al límite diario de ${quota.limit} correos${
+          `Llegaste a tu límite de ${appQuotaRef.current.limit} correos por día con la cuenta de Uniautomate. Detén el envío y usa "Enviar a los que faltan" mañana, o cambia a tu cuenta de Gmail.`
+        );
+        i--;
+        continue;
+      }
+
+      // Sin cupo diario en la cuenta de Gmail propia: pausar en vez de gastar intentos que Gmail rechazaría
+      const quota = gmailAccount
+        ? summarizeDailyQuota(loadSendLog(gmailAccount), Date.now(), gmailDailyLimit(gmailAccount))
+        : null;
+      if (quota && quota.remaining <= 0) {
+        isPausedRef.current = true;
+        setRunStatus('paused');
+        setAutoPauseReason(
+          `Llegaste al límite aproximado de ${quota.limit} correos por día de tu cuenta de Gmail${
             quota.nextReleaseAt ? ` (se libera cupo desde el ${formatDateTime(quota.nextReleaseAt)})` : ''
           }. Puedes dejarlo en pausa y pulsar Reanudar más tarde, o detenerlo y usar "Enviar a los que faltan" otro día.`
         );
@@ -403,7 +602,7 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
         errorMessage: result.ok ? undefined : result.error,
         sentAt: new Date().toISOString(),
       });
-      if (result.ok) setSendLog(recordSentEmail());
+      if (result.ok && gmailAccount) setSendLog(recordSentEmail(gmailAccount));
 
       consecutiveFailures = result.ok ? 0 : consecutiveFailures + 1;
       if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
@@ -424,6 +623,7 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
 
     setRunStatus('idle');
     setCurrentRecipientName(undefined);
+    await flushHistory();
   };
 
   // Las acciones irreversibles abren una confirmación con el detalle (ver ConfirmDialog más abajo)
@@ -449,15 +649,27 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
       records: {},
     });
     setResultsFilter('all');
+    void linkHistory(targets);
     runSend(targets);
   };
 
-  const handleConfirmPending = () => {
+  const handleConfirmPending = async () => {
     const action = pendingAction;
     setPendingAction(null);
     if (!action) return;
+    if (action.kind !== 'new') {
+      const senderProblem = await ensureSenderReady();
+      if (senderProblem) {
+        setTestFeedback({ type: 'error', text: senderProblem });
+        return;
+      }
+    }
     if (action.kind === 'start') startCampaign(action.targets);
-    else if (action.kind === 'retry') runSend(action.targets);
+    else if (action.kind === 'retry') {
+      // Un envío recuperado de antes de iniciar sesión todavía no tiene lote en el historial
+      if (!campaignRef.current?.historyBatchId) void linkHistory(campaignRef.current?.recipients ?? action.targets);
+      runSend(action.targets);
+    }
     else {
       commitCampaign(null);
       setAutoPauseReason(null);
@@ -468,7 +680,15 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
     isCancelledRef.current = true;
   };
 
-  const handleTogglePause = () => {
+  const handleTogglePause = async () => {
+    // Al reanudar con el Gmail propio, renovar el permiso dentro de este clic por si venció
+    if (isPausedRef.current) {
+      const senderProblem = await ensureSenderReady();
+      if (senderProblem) {
+        setAutoPauseReason(senderProblem);
+        return;
+      }
+    }
     isPausedRef.current = !isPausedRef.current;
     if (!isPausedRef.current) setAutoPauseReason(null);
     setRunStatus(isPausedRef.current ? 'paused' : 'sending');
@@ -494,9 +714,11 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
   const summary = campaign ? summarizeCampaign(campaign) : null;
   const unsentCount = summary ? summary.failed + summary.unconfirmed + summary.pending : 0;
   const isRunning = runStatus !== 'idle';
-  const dailyQuota = summarizeDailyQuota(sendLog);
+  // Cupo que corresponde a la cuenta elegida: el de Uniautomate lo lleva el servidor; el de Gmail propio, este navegador
+  const gmailQuota = gmailAccount ? summarizeDailyQuota(sendLog, Date.now(), gmailDailyLimit(gmailAccount)) : null;
+  const remainingToday =
+    senderMode === 'app' ? appQuota?.remaining ?? Infinity : gmailQuota?.remaining ?? Infinity;
   const pendingCount = pendingAction && pendingAction.kind !== 'new' ? pendingAction.targets.length : 0;
-  const quotaPercent = (dailyQuota.sent / dailyQuota.limit) * 100;
   const campaignRecords = campaign ? getCampaignRecords(campaign) : [];
   const filteredRecords = campaignRecords.filter((r) => {
     if (resultsFilter === 'sent') return r.status === 'sent';
@@ -568,6 +790,17 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
                   Variables disponibles: <code className="text-slate-600 font-semibold">{'{nombre}'}</code>, <code className="text-slate-600 font-semibold">{'{correo}'}</code> y columnas del Excel.
                 </span>
               </div>
+
+              {allowsImage && (
+                <div>
+                  <InlineImageField image={inlineImage} onChange={setInlineImage} disabled={runStatus === 'sending'} />
+                  {imageNotSaved && inlineImage && (
+                    <p className="text-xs text-amber-700 pt-1">
+                      La imagen no se pudo guardar en este navegador: si recargas la página, tendrás que volver a añadirla.
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Columna Derecha: Mensaje del Correo */}
@@ -669,15 +902,20 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
                     <div
                       className="text-xs text-slate-800 leading-relaxed font-sans"
                       dangerouslySetInnerHTML={{
-                        __html: ensureHtmlEmailBody(
-                          interpolateEmailVariables(
-                            config.htmlBody,
-                            recipients.length > 0
-                              ? recipients[0]
-                              : { id: 's', rowNumber: 1, name: 'Jeanpier Robles', email: 'jeanpier@uni.pe', extra: {}, issues: [] },
-                            { escapeForHtml: true }
-                          )
-                        ),
+                        __html: (() => {
+                          const previewBody = ensureHtmlEmailBody(
+                            interpolateEmailVariables(
+                              config.htmlBody,
+                              recipients.length > 0
+                                ? recipients[0]
+                                : { id: 's', rowNumber: 1, name: 'Jeanpier Robles', email: 'jeanpier@uni.pe', extra: {}, issues: [] },
+                              { escapeForHtml: true }
+                            )
+                          );
+                          return inlineImage
+                            ? withInlineImage(previewBody, inlineImage, inlineImageDataUrl(inlineImage))
+                            : previewBody;
+                        })(),
                       }}
                     />
                   </div>
@@ -697,262 +935,248 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
         </Card>
       )}
 
-      {/* Cupo diario de Gmail (contado en este navegador, ventana móvil de 24 h) */}
-      <Card className="p-4 sm:p-5 border border-slate-200 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <div>
-              <h4 className="text-sm font-bold text-[#0F2E2B]">Cupo diario de envío</h4>
-              <p className="text-xs text-slate-500">
-                {dailyQuota.sent} enviados en las últimas 24 h ·{' '}
-                <strong className={dailyQuota.remaining === 0 ? 'text-rose-600' : 'text-[#208077]'}>
-                  te quedan {dailyQuota.remaining}
-                </strong>{' '}
-                de {dailyQuota.limit}
-              </p>
-            </div>
-          </div>
-          {dailyQuota.nextReleaseAt && (
-            <span className="text-xs text-slate-500">
-              Próximo cupo libre: {formatDateTime(dailyQuota.nextReleaseAt)}
-            </span>
-          )}
-        </div>
-        <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-          <div
-            className={`h-full rounded-full transition-all duration-500 ${
-              quotaPercent >= 90 ? 'bg-rose-500' : quotaPercent >= 70 ? 'bg-amber-500' : 'bg-[#208077]'
-            }`}
-            style={{ width: `${Math.min(100, quotaPercent)}%` }}
+      {needsSignIn ? (
+        <SignInGate loading={auth.status === 'loading'} />
+      ) : (
+        <>
+          <SenderPicker
+            mode={senderMode}
+            onChange={setSenderMode}
+            gmail={gmail}
+            disabled={isRunning}
+            appQuota={appQuota}
+            gmailQuota={gmailQuota}
+            formatDateTime={formatDateTime}
           />
-        </div>
-        <p className="text-xs text-slate-500 leading-snug">
-          Contado en este navegador. Cada envío libera su cupo 24 horas después.
-        </p>
-      </Card>
 
-      {/* Grid de 2 bloques en paralelo: Prueba Individual vs Envío Masivo */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
-        {/* Bloque Izquierdo: Prueba Individual */}
-        <Card className="p-5 sm:p-6 border border-slate-200 flex flex-col justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2.5">
-              <h4 className="text-base font-bold text-slate-900">Primero, envíate una prueba</h4>
-              {testSentTo && (
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#208077]">
-                  <CheckCircle2 className="w-4 h-4" /> Prueba enviada
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-slate-500">
-              {copy.testDescription}
-            </p>
-          </div>
-
-          <div className="space-y-3 pt-2">
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-              <input
-                type="email"
-                value={testEmail}
-                onChange={(e) => setTestEmail(e.target.value)}
-                placeholder="tu.correo@ejemplo.com"
-                className="flex-1 text-xs rounded-[6px] border border-slate-300 bg-slate-50/50 px-3 py-2.5 text-slate-900 focus:bg-white focus:ring-2 focus:ring-[#208077] focus:border-[#208077]"
-              />
-              <Button
-                variant={testSentTo ? 'outline' : 'primary'}
-                size="md"
-                isLoading={isSendingTest}
-                leftIcon={<Send className="w-3.5 h-3.5" />}
-                onClick={handleSendTestEmail}
-                className="shrink-0"
-              >
-                Enviar prueba
-              </Button>
-            </div>
-
-            {testFeedback && (
-              <div
-                className={`p-3 rounded-[6px] text-xs flex items-center justify-between gap-2 animate-fadeIn border ${
-                  testFeedback.type === 'success'
-                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                    : 'bg-rose-50 text-rose-800 border-rose-200'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  {testFeedback.type === 'success' ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                  )}
-                  <span className="leading-snug text-xs">{testFeedback.text}</span>
-                </div>
-                {testFeedback.type === 'error' && !isConfigOpen && (
-                  <button
-                    type="button"
-                    onClick={() => setIsConfigOpen(true)}
-                    className="font-semibold bg-rose-200/80 hover:bg-rose-300 text-rose-950 px-2.5 py-1 rounded-lg transition-colors cursor-pointer text-xs shrink-0"
-                  >
-                    Configurar
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </Card>
-
-        {/* Bloque Derecho: Envío Masivo */}
-        <Card className="p-5 sm:p-6 border border-slate-200 flex flex-col justify-between gap-4">
-          {!campaign && (
-            <>
+          {senderMode && (
+          <>
+          {/* Grid de 2 bloques en paralelo: Prueba Individual vs Envío Masivo */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+            {/* Bloque Izquierdo: Prueba Individual */}
+            <Card className="p-5 sm:p-6 border border-slate-200 flex flex-col justify-between gap-4">
               <div className="space-y-1.5">
-                <h4 className="text-base font-bold text-slate-900">{copy.massTitle}</h4>
+                <div className="flex items-center justify-between gap-2.5">
+                  <h4 className="text-base font-bold text-slate-900">Primero, envíate una prueba</h4>
+                  {testSentTo && (
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#208077]">
+                      <CheckCircle2 className="w-4 h-4" /> Prueba enviada
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-slate-500">
-                  {recipientsWithEmail.length} de {recipients.length} personas tienen correo electrónico asignado.
+                  {copy.testDescription}
                 </p>
               </div>
 
-              <div className="pt-2">
-                <Button
-                  variant={testSentTo ? 'primary' : 'outline'}
-                  size="md"
-                  leftIcon={<Send className="w-4 h-4" />}
-                  onClick={handleStartMassEmail}
-                  disabled={recipientsWithEmail.length === 0}
-                  className="w-full justify-center"
-                >
-                  {copy.massButton(recipientsWithEmail.length)}
-                </Button>
-              </div>
-            </>
-          )}
-
-          {campaign && summary && (
-            <div className="space-y-3.5">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <h4 className="text-sm font-bold text-slate-900">
-                    {runStatus === 'sending'
-                      ? copy.sending
-                      : runStatus === 'paused'
-                      ? 'Envío en pausa'
-                      : unsentCount === 0
-                      ? '¡Envío completado!'
-                      : 'Envío incompleto'}
-                  </h4>
-                  <p className="text-xs text-slate-500 truncate">
-                    Iniciado el {formatDateTime(campaign.startedAt)}
-                  </p>
+              <div className="space-y-3 pt-2">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <input
+                    type="email"
+                    value={testEmail}
+                    onChange={(e) => setTestEmail(e.target.value)}
+                    placeholder="tu.correo@ejemplo.com"
+                    className="flex-1 text-xs rounded-[6px] border border-slate-300 bg-slate-50/50 px-3 py-2.5 text-slate-900 focus:bg-white focus:ring-2 focus:ring-[#208077] focus:border-[#208077]"
+                  />
+                  <Button
+                    variant={testSentTo ? 'outline' : 'primary'}
+                    size="md"
+                    isLoading={isSendingTest}
+                    leftIcon={<Send className="w-3.5 h-3.5" />}
+                    onClick={handleSendTestEmail}
+                    className="shrink-0"
+                  >
+                    Enviar prueba
+                  </Button>
                 </div>
-                <span className="font-bold text-[#208077] text-xs shrink-0">
-                  {summary.sent} de {summary.total} enviados
-                </span>
-              </div>
 
-              <ProgressBar
-                progress={summary.total > 0 ? (summary.sent / summary.total) * 100 : 0}
-                label={
-                  isRunning
-                    ? `Lote actual: ${runProgress.current} de ${runProgress.total}`
-                    : `${summary.sent} enviados, ${summary.failed + summary.unconfirmed} fallidos, ${summary.pending} pendientes`
-                }
-              />
-
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <Badge variant="success" size="sm">{summary.sent} enviados</Badge>
-                {summary.failed + summary.unconfirmed > 0 && (
-                  <Badge variant="error" size="sm">{summary.failed + summary.unconfirmed} fallidos</Badge>
-                )}
-                {summary.pending > 0 && (
-                  <Badge variant="neutral" size="sm">{summary.pending} pendientes</Badge>
-                )}
-              </div>
-
-              {isRunning && currentRecipientName && (
-                <p className="text-xs text-slate-500 tabular-nums truncate">{currentRecipientName}</p>
-              )}
-
-              {isRunning && (
-                <p className="text-xs text-slate-500 leading-snug">
-                  Mantén esta pestaña abierta y visible. El progreso se guarda después de cada correo.
-                </p>
-              )}
-
-              {autoPauseReason && (
-                <div className="p-3 rounded-[6px] bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-start gap-2 animate-fadeIn">
-                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <span className="leading-snug">{autoPauseReason}</span>
-                </div>
-              )}
-
-              {!isRunning && wasRestored && unsentCount > 0 && (
-                <div className="p-3 rounded-[6px] bg-sky-50 border border-sky-200 text-sky-900 text-xs flex items-start gap-2 animate-fadeIn">
-                  <History className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
-                  <span className="leading-snug">
-                    Recuperamos tu envío anterior (último avance: {formatDateTime(campaign.updatedAt)}).
-                    Puedes continuar con las personas a las que aún no les llegó.
-                  </span>
-                </div>
-              )}
-
-              {!isRunning && summary.unconfirmed > 0 && (
-                <p className="text-xs text-amber-700 leading-snug">
-                  {summary.unconfirmed === 1 ? '1 correo quedó' : `${summary.unconfirmed} correos quedaron`} sin
-                  confirmar porque la página se cerró mientras se enviaba. Se incluirá en el reintento, así que esa
-                  persona podría recibirlo dos veces.
-                </p>
-              )}
-
-              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
-                {isRunning ? (
-                  <>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      leftIcon={runStatus === 'paused' ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-                      onClick={handleTogglePause}
-                    >
-                      {runStatus === 'paused' ? 'Reanudar' : 'Pausar'}
-                    </Button>
-                    <Button variant="danger" size="sm" onClick={handleCancelSend}>
-                      Detener
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    {unsentCount > 0 && (
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
-                        onClick={handleRetryUnsent}
-                        className="flex-1 justify-center"
+                {testFeedback && (
+                  <div
+                    className={`p-3 rounded-[6px] text-xs flex items-center justify-between gap-2 animate-fadeIn border ${
+                      testFeedback.type === 'success'
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : 'bg-rose-50 text-rose-800 border-rose-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      {testFeedback.type === 'success' ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                      )}
+                      <span className="leading-snug text-xs">{testFeedback.text}</span>
+                    </div>
+                    {testFeedback.type === 'error' && !isConfigOpen && (
+                      <button
+                        type="button"
+                        onClick={() => setIsConfigOpen(true)}
+                        className="font-semibold bg-rose-200/80 hover:bg-rose-300 text-rose-950 px-2.5 py-1 rounded-lg transition-colors cursor-pointer text-xs shrink-0"
                       >
-                        Enviar a los {unsentCount} que faltan
-                      </Button>
+                        Configurar
+                      </button>
                     )}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      leftIcon={<Download className="w-3.5 h-3.5" />}
-                      onClick={handleDownloadCsvReport}
-                    >
-                      Reporte CSV
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={handleNewCampaign}
-                      className="text-slate-500 hover:text-slate-900"
-                    >
-                      Nuevo envío
-                    </Button>
-                  </>
+                  </div>
                 )}
               </div>
-            </div>
+            </Card>
+
+            {/* Bloque Derecho: Envío Masivo */}
+            <Card className="p-5 sm:p-6 border border-slate-200 flex flex-col justify-between gap-4">
+              {!campaign && (
+                <>
+                  <div className="space-y-1.5">
+                    <h4 className="text-base font-bold text-slate-900">{copy.massTitle}</h4>
+                    <p className="text-xs text-slate-500">
+                      {recipientsWithEmail.length} de {recipients.length} personas tienen correo electrónico asignado.
+                    </p>
+                  </div>
+
+                  <div className="pt-2">
+                    <Button
+                      variant={testSentTo ? 'primary' : 'outline'}
+                      size="md"
+                      leftIcon={<Send className="w-4 h-4" />}
+                      onClick={handleStartMassEmail}
+                      disabled={recipientsWithEmail.length === 0 || (senderMode === 'gmail' && !gmail.account)}
+                      className="w-full justify-center"
+                    >
+                      {copy.massButton(recipientsWithEmail.length)}
+                    </Button>
+                  </div>
+                </>
+              )}
+
+              {campaign && summary && (
+                <div className="space-y-3.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h4 className="text-sm font-bold text-slate-900">
+                        {runStatus === 'sending'
+                          ? copy.sending
+                          : runStatus === 'paused'
+                          ? 'Envío en pausa'
+                          : unsentCount === 0
+                          ? '¡Envío completado!'
+                          : 'Envío incompleto'}
+                      </h4>
+                      <p className="text-xs text-slate-500 truncate">
+                        Iniciado el {formatDateTime(campaign.startedAt)}
+                      </p>
+                    </div>
+                    <span className="font-bold text-[#208077] text-xs shrink-0">
+                      {summary.sent} de {summary.total} enviados
+                    </span>
+                  </div>
+
+                  <ProgressBar
+                    progress={summary.total > 0 ? (summary.sent / summary.total) * 100 : 0}
+                    label={
+                      isRunning
+                        ? `Lote actual: ${runProgress.current} de ${runProgress.total}`
+                        : `${summary.sent} enviados, ${summary.failed + summary.unconfirmed} fallidos, ${summary.pending} pendientes`
+                    }
+                  />
+
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <Badge variant="success" size="sm">{summary.sent} enviados</Badge>
+                    {summary.failed + summary.unconfirmed > 0 && (
+                      <Badge variant="error" size="sm">{summary.failed + summary.unconfirmed} fallidos</Badge>
+                    )}
+                    {summary.pending > 0 && (
+                      <Badge variant="neutral" size="sm">{summary.pending} pendientes</Badge>
+                    )}
+                  </div>
+
+                  {isRunning && currentRecipientName && (
+                    <p className="text-xs text-slate-500 tabular-nums truncate">{currentRecipientName}</p>
+                  )}
+
+                  {isRunning && (
+                    <p className="text-xs text-slate-500 leading-snug">
+                      Mantén esta pestaña abierta y visible. El progreso se guarda después de cada correo.
+                    </p>
+                  )}
+
+                  {autoPauseReason && (
+                    <div className="p-3 rounded-[6px] bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-start gap-2 animate-fadeIn">
+                      <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <span className="leading-snug">{autoPauseReason}</span>
+                    </div>
+                  )}
+
+                  {!isRunning && wasRestored && unsentCount > 0 && (
+                    <div className="p-3 rounded-[6px] bg-sky-50 border border-sky-200 text-sky-900 text-xs flex items-start gap-2 animate-fadeIn">
+                      <History className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+                      <span className="leading-snug">
+                        Recuperamos tu envío anterior (último avance: {formatDateTime(campaign.updatedAt)}).
+                        Puedes continuar con las personas a las que aún no les llegó.
+                      </span>
+                    </div>
+                  )}
+
+                  {!isRunning && summary.unconfirmed > 0 && (
+                    <p className="text-xs text-amber-700 leading-snug">
+                      {summary.unconfirmed === 1 ? '1 correo quedó' : `${summary.unconfirmed} correos quedaron`} sin
+                      confirmar porque la página se cerró mientras se enviaba. Se incluirá en el reintento, así que esa
+                      persona podría recibirlo dos veces.
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                    {isRunning ? (
+                      <>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          leftIcon={runStatus === 'paused' ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                          onClick={handleTogglePause}
+                        >
+                          {runStatus === 'paused' ? 'Reanudar' : 'Pausar'}
+                        </Button>
+                        <Button variant="danger" size="sm" onClick={handleCancelSend}>
+                          Detener
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        {unsentCount > 0 && (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
+                            onClick={handleRetryUnsent}
+                            className="flex-1 justify-center"
+                          >
+                            Enviar a los {unsentCount} que faltan
+                          </Button>
+                        )}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          leftIcon={<Download className="w-3.5 h-3.5" />}
+                          onClick={handleDownloadCsvReport}
+                        >
+                          Reporte CSV
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={handleNewCampaign}
+                          className="text-slate-500 hover:text-slate-900"
+                        >
+                          Nuevo envío
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+            </Card>
+          </div>
+          </>
           )}
-        </Card>
-      </div>
+        </>
+      )}
 
       {/* Detalle por persona: a quién le llegó y a quién no */}
       {campaign && summary && (
@@ -1049,8 +1273,14 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
             targets={pendingAction.targets}
             config={config}
             attachmentLabel={copy.attachmentLabel}
+            imageLabel={
+              inlineImage
+                ? `${inlineImage.filename} · ${inlineImage.position === 'top' ? 'arriba' : 'debajo'} del texto`
+                : undefined
+            }
             testSentTo={testSentTo}
-            remainingQuota={dailyQuota.remaining}
+            remainingQuota={remainingToday}
+            senderAddress={senderMode === 'gmail' ? gmail.account ?? undefined : undefined}
           />
         )}
       </ConfirmDialog>
@@ -1063,16 +1293,26 @@ const SendSummary: React.FC<{
   targets: Recipient[];
   config: EmailConfig;
   attachmentLabel: string;
+  /** Imagen dentro del mensaje, si hay */
+  imageLabel?: string;
   testSentTo: string | null;
   remainingQuota: number;
-}> = ({ targets, config, attachmentLabel, testSentTo, remainingQuota }) => {
+  /** Cuenta de Gmail propia; sin ella se envía desde el Gmail de Uniautomate */
+  senderAddress?: string;
+}> = ({ targets, config, attachmentLabel, imageLabel, testSentTo, remainingQuota, senderAddress }) => {
   const first = targets[0];
   const body = interpolateEmailVariables(config.htmlBody, first, { escapeForHtml: false });
   const rows: [string, string][] = [
     ['Para', `${targets.length} ${targets.length === 1 ? 'persona' : 'personas'}, empezando por ${first.name || first.email}`],
-    ['Remitente', `${config.senderName || 'Uniautomate'} · desde el Gmail de Uniautomate`],
+    [
+      'Remitente',
+      senderAddress
+        ? `${config.senderName || senderAddress} · desde ${senderAddress}`
+        : `${config.senderName || 'Uniautomate'} · desde el Gmail de Uniautomate`,
+    ],
     ['Asunto', interpolateEmailVariables(config.subject, first)],
   ];
+  if (imageLabel) rows.push(['Imagen', imageLabel]);
   if (attachmentLabel) rows.push(['Adjunto', attachmentLabel]);
 
   return (
@@ -1113,3 +1353,171 @@ const SendSummary: React.FC<{
   );
 };
 
+/** Con cuentas activas, enviar correos exige iniciar sesión */
+const SignInGate: React.FC<{ loading: boolean }> = ({ loading }) => (
+  <Card className="space-y-4 p-5 sm:p-6">
+    <div>
+      <h4 className="text-base font-bold text-[#0F2E2B]">Inicia sesión para enviar</h4>
+      <p className="mt-1 text-sm text-slate-600">
+        Así cada envío queda en tu historial. Tu mensaje y tu lista no se pierden al iniciar sesión.
+      </p>
+    </div>
+    {loading ? <p className="text-sm text-slate-600">Cargando…</p> : <GoogleSignInButton width={260} />}
+  </Card>
+);
+
+const SenderPicker: React.FC<{
+  mode: SenderMode | null;
+  onChange: (mode: SenderMode) => void;
+  gmail: ReturnType<typeof useGmailSender>;
+  disabled: boolean;
+  appQuota: { limit: number; remaining: number } | null;
+  gmailQuota: { limit: number; sent: number; remaining: number; nextReleaseAt?: number } | null;
+  formatDateTime: (date: number) => string;
+}> = ({ mode, onChange, gmail, disabled, appQuota, gmailQuota, formatDateTime }) => {
+  const options: { value: SenderMode; title: string; detail: string }[] = [
+    {
+      value: 'app',
+      title: 'Desde la cuenta de Uniautomate',
+      detail: appQuota
+        ? `No configuras nada. Hasta ${appQuota.limit} correos por día para cada persona.`
+        : 'No configuras nada. Tiene un límite de correos por día para cada persona.',
+    },
+    {
+      value: 'gmail',
+      title: 'Desde tu cuenta de Gmail',
+      detail:
+        'Salen de tu bandeja, con tu nombre. Gmail permite unos 500 por día en una cuenta personal y unos 2000 en una institucional (Google Workspace).',
+    },
+  ];
+
+  // Barra de cupo de la opción elegida
+  let quota: { used: number; limit: number; remaining: number; note: string } | null = null;
+  if (mode === 'app' && appQuota) {
+    quota = {
+      used: appQuota.limit - appQuota.remaining,
+      limit: appQuota.limit,
+      remaining: appQuota.remaining,
+      note: 'Se renueva cada día a medianoche (hora de Lima).',
+    };
+  } else if (mode === 'gmail' && gmailQuota) {
+    quota = {
+      used: gmailQuota.sent,
+      limit: gmailQuota.limit,
+      remaining: gmailQuota.remaining,
+      note: `Aproximado: cuenta lo enviado desde este navegador en las últimas 24 h; el límite real lo pone Gmail.${
+        gmailQuota.nextReleaseAt ? ` Próximo cupo libre: ${formatDateTime(gmailQuota.nextReleaseAt)}.` : ''
+      }`,
+    };
+  }
+  const percent = quota && quota.limit > 0 ? Math.min(100, (quota.used / quota.limit) * 100) : 0;
+
+  return (
+    <Card className="p-0">
+      <fieldset disabled={disabled} className="disabled:opacity-60">
+        <legend className="block w-full border-b border-[#0F2E2B]/[0.08] px-4 pt-4 pb-3 sm:px-5">
+          <span className="block text-base font-bold text-[#0F2E2B]">¿Desde qué cuenta quieres enviar los correos?</span>
+          {!mode && <span className="mt-0.5 block text-sm font-normal text-slate-600">Elige una opción para continuar.</span>}
+        </legend>
+        <div className="divide-y divide-[#0F2E2B]/[0.08]">
+          {options.map((option) => (
+            <label
+              key={option.value}
+              className={`flex cursor-pointer items-start gap-3 px-4 py-3 sm:px-5 ${
+                mode === option.value ? 'bg-[#F4F8F7]' : 'hover:bg-[#F4F8F7]/60'
+              }`}
+            >
+              <input
+                type="radio"
+                name="email-sender-mode"
+                value={option.value}
+                checked={mode === option.value}
+                onChange={() => onChange(option.value)}
+                className="mt-1 h-4 w-4 accent-[#208077]"
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-[#0F2E2B]">{option.title}</span>
+                <span className="block text-sm text-slate-600">{option.detail}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      {mode === 'gmail' && (
+        <div className="space-y-2 border-t border-[#0F2E2B]/[0.08] px-4 py-4 sm:px-5">
+          {!gmail.available ? (
+            <p className="text-sm text-slate-600">Enviar con tu propia cuenta no está configurado en este sitio.</p>
+          ) : gmail.account ? (
+            <div className="space-y-1 text-sm">
+              <p className="min-w-0 break-words text-slate-600">
+                Los correos saldrán de <strong className="font-semibold text-[#0F2E2B]">{gmail.account}</strong>
+              </p>
+              <button type="button" onClick={() => gmail.connect(true)} disabled={disabled || gmail.connecting} className="font-semibold text-[#208077] underline underline-offset-2 disabled:opacity-50 cursor-pointer">
+                ¿Quieres enviar desde otra cuenta?
+              </button>
+            </div>
+          ) : (
+            <>
+              {gmail.preferredAccount && (
+                <p className="min-w-0 break-words text-sm text-slate-600">
+                  Los correos saldrán de <strong className="font-semibold text-[#0F2E2B]">{gmail.preferredAccount}</strong>
+                </p>
+              )}
+              <Button size="sm" onClick={() => gmail.connect()} isLoading={gmail.connecting} disabled={disabled}>
+                {gmail.preferredAccount ? 'Permitir envío desde Gmail' : 'Conectar cuenta de Gmail'}
+              </Button>
+              {gmail.preferredAccount && (
+                <button
+                  type="button"
+                  onClick={() => gmail.connect(true)}
+                  disabled={disabled || gmail.connecting}
+                  className="block text-sm font-semibold text-[#208077] underline underline-offset-2 disabled:opacity-50 cursor-pointer"
+                >
+                  ¿Quieres enviar desde otra cuenta? Por ejemplo, la institucional
+                </button>
+              )}
+              <p className="text-xs text-slate-600">
+                Si Google avisa que la app no está verificada, pulsa «Configuración avanzada» y continúa.
+              </p>
+            </>
+          )}
+          {gmail.error && (
+            <p role="alert" className="flex items-start gap-1.5 text-sm text-rose-700">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              {gmail.error}
+            </p>
+          )}
+        </div>
+      )}
+
+      {quota && (
+        <div className="space-y-2 border-t border-[#0F2E2B]/[0.08] px-4 py-4 sm:px-5">
+          <p className="text-sm text-[#0F2E2B]">
+            Hoy te quedan{' '}
+            <strong className={`tabular-nums ${quota.remaining === 0 ? 'text-rose-700' : 'text-[#208077]'}`}>
+              {quota.remaining}
+            </strong>{' '}
+            de <span className="tabular-nums">{quota.limit}</span> correos
+          </p>
+          <div
+            className="h-2 overflow-hidden rounded-full bg-[#E7F1EF]"
+            role="progressbar"
+            aria-label="Cupo de correos usado hoy"
+            aria-valuemin={0}
+            aria-valuemax={quota.limit}
+            aria-valuenow={quota.used}
+          >
+            <div
+              className={`h-full rounded-full transition-all duration-500 ${
+                percent >= 90 ? 'bg-rose-500' : percent >= 70 ? 'bg-amber-500' : 'bg-[#208077]'
+              }`}
+              style={{ width: `${percent}%` }}
+            />
+          </div>
+          <p className="text-xs text-slate-600">{quota.note}</p>
+        </div>
+      )}
+    </Card>
+  );
+};
