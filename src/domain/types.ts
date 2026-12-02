@@ -67,7 +67,7 @@ export interface FieldBox {
 }
 
 export type IssueSeverity = 'warning' | 'error';
-export type IssueCode = 'EMPTY_NAME' | 'EMPTY_EMAIL' | 'INVALID_EMAIL' | 'DUPLICATE' | 'NAME_TOO_LONG' | 'TEXT_OVERFLOW' | 'TRIMMED' | 'EMPTY_FIELD';
+export type IssueCode = 'EMPTY_NAME' | 'EMPTY_EMAIL' | 'INVALID_EMAIL' | 'DUPLICATE' | 'DUPLICATE_EMAIL' | 'NAME_TOO_LONG' | 'TEXT_OVERFLOW' | 'TRIMMED' | 'EMPTY_FIELD';
 
 export interface Issue {
   severity: IssueSeverity;

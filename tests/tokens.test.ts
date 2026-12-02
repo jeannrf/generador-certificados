@@ -144,7 +144,7 @@ describe('Validación de correos - el navegador y el servidor aplican la misma r
       { name: 'Ana', email: 'Ana@Uni.pe' },
       { name: 'Luis', email: 'ana@uni.pe' },
     ]);
-    expect(result[1].issues.map((i) => i.code)).toEqual(['DUPLICATE']);
+    expect(result[1].issues.map((i) => i.code)).toEqual(['DUPLICATE_EMAIL']);
   });
 });
 

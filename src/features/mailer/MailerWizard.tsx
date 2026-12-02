@@ -57,7 +57,8 @@ export const MailerWizard: React.FC = () => {
 
   const validRecipients = recipients.filter((r) => !r.issues.some((i) => i.severity === 'error'));
   const invalidRecipients = recipients.filter((r) => r.issues.some((i) => i.severity === 'error'));
-  const duplicateCount = recipients.filter((r) => r.issues.some((i) => i.code === 'DUPLICATE')).length;
+  // Solo correos repetidos: un nombre repetido con correo distinto es otra persona
+  const duplicateCount = recipients.filter((r) => r.issues.some((i) => i.code === 'DUPLICATE_EMAIL')).length;
 
   // Envío guardado de una sesión anterior (se relee al cambiar de paso)
   const savedCampaignSummary = useMemo(() => {
