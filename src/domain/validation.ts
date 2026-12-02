@@ -131,7 +131,7 @@ export function validateRecipients(
         if (seenEmails.has(lowerEmail)) {
           issues.push({
             severity: 'warning',
-            code: 'DUPLICATE',
+            code: 'DUPLICATE_EMAIL',
             message: 'Correo duplicado en la lista',
           });
         } else {
