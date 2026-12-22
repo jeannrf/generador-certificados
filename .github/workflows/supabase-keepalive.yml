@@ -20,9 +20,14 @@ jobs:
           if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_KEY" ]; then
             echo "Faltan los secretos SUPABASE_URL o SUPABASE_PUBLISHABLE_KEY"; exit 1
           fi
-          # Sin sesión las reglas devuelven una lista vacía, pero la consulta llega a Postgres
-          status=$(curl -s -o /dev/null -w '%{http_code}' \
+          # Sin sesión, Postgres responde "permission denied" (42501): la consulta llegó a la base,
+          # que es lo que cuenta como actividad. Una clave inválida también da 401, pero sin ese código.
+          body=$(curl -s -w '\n%{http_code}' \
             "$SUPABASE_URL/rest/v1/batches?select=id&limit=1" \
             -H "apikey: $SUPABASE_KEY")
+          status=$(echo "$body" | tail -n1)
           echo "Supabase respondió $status"
-          case "$status" in 2*|401|403) exit 0 ;; *) exit 1 ;; esac
+          case "$status" in 2*) exit 0 ;; esac
+          if echo "$body" | grep -q '"42501"'; then exit 0; fi
+          echo "La consulta no llegó a Postgres (¿clave o URL incorrecta?): $(echo "$body" | head -n1)"
+          exit 1

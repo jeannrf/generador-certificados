@@ -85,7 +85,9 @@ describe('Domain - Validation & File Safety', () => {
     expect(results[0].issues[0].severity).toBe('error');
 
     expect(results[1].issues[0].code).toBe('INVALID_EMAIL');
-    expect(results[1].issues[0].severity).toBe('error');
+    // Para certificados no bloquea: solo impide el envío por correo
+    expect(results[1].issues[0].severity).toBe('warning');
+    expect(validateRecipients(raw, { requireEmail: true })[1].issues[0].severity).toBe('error');
 
     expect(results[2].issues.length).toBe(0); // Válido
 

@@ -72,6 +72,24 @@ export function createSupabaseServer(config: SupabaseServerConfig, fetchImpl: ty
       const response = await rpc('release_email_quota', { p_user: userId });
       if (!response.ok) throw new Error(`release_email_quota respondió ${response.status}`);
     },
+
+    /** Igual que consumeQuota, para quien envía sin cuenta (clave = hash de su IP) */
+    async consumeQuotaAnon(key: string, limit: number): Promise<number> {
+      const response = await rpc('consume_email_quota_anon', { p_key: key, p_limit: limit });
+      if (!response.ok) throw new Error(`consume_email_quota_anon respondió ${response.status}`);
+      return Number(await response.json());
+    },
+
+    async remainingQuotaAnon(key: string, limit: number): Promise<number> {
+      const response = await rpc('email_quota_remaining_anon', { p_key: key, p_limit: limit });
+      if (!response.ok) throw new Error(`email_quota_remaining_anon respondió ${response.status}`);
+      return Number(await response.json());
+    },
+
+    async releaseQuotaAnon(key: string): Promise<void> {
+      const response = await rpc('release_email_quota_anon', { p_key: key });
+      if (!response.ok) throw new Error(`release_email_quota_anon respondió ${response.status}`);
+    },
   };
 }
 

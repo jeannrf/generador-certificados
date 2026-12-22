@@ -61,14 +61,13 @@
     <main>
       <div class="wrap">
         <h1>Política de privacidad</h1>
-        <p class="updated">Última actualización: 17 de noviembre de 2026</p>
+        <p class="updated">Última actualización: 22 de diciembre de 2026</p>
 
         <div class="summary">
           <ul>
             <li>Tus plantillas y certificados se procesan <strong>en tu navegador</strong>. Los PDF nunca se guardan en nuestros servidores.</li>
           <li>La cuenta es <strong>opcional</strong>. Si inicias sesión, guardamos tu historial: la lista que subiste y el resultado de cada persona (si se generó su certificado y si le llegó el correo).</li>
             <li>Si conectas Google Drive, la app <strong>solo puede ver y modificar los archivos que ella misma crea</strong>, no el resto de tu Drive.</li>
-          <li>Si envías desde tu cuenta de Gmail, la app <strong>solo puede enviar correos</strong>: no puede leer, borrar ni ver tu bandeja.</li>
             <li>No vendemos, compartimos ni usamos tus datos para publicidad.</li>
           </ul>
         </div>
@@ -130,32 +129,19 @@
           Los archivos creados siguen siendo tuyos y puedes borrarlos o dejar de compartirlos desde Google Drive.
         </p>
         <p>
-          La opción "Enviar desde tu cuenta de Gmail" pide el permiso <code>gmail.send</code> y tu dirección de correo.
-          Con ellos la app solo puede enviar los correos que tú lanzas, desde la cuenta que elijas en la ventana de
-          Google (puede ser distinta de la que usas para iniciar sesión). No puede leer, buscar ni borrar tus correos.
-          Como el envío lo hace tu cuenta, queda una copia en tu carpeta "Enviados" y cuenta para tu límite diario de
-          Gmail. El token se mantiene solo en la memoria de la página, igual que el de Drive.
-        </p>
-        <p>
           El uso y la transferencia que hace Uniautomate de la información recibida de las API de Google cumple la
           <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">Política de datos de usuario de los servicios de las API de Google</a>,
           incluidos los requisitos de uso limitado.
         </p>
 
         <h2>4. Envío de correos</h2>
-        <p>Para enviar correos hay que iniciar sesión. Puedes elegir desde dónde salen:</p>
-        <ul>
-          <li>
-            <strong>Gmail de Uniautomate</strong>: el destinatario, el asunto, el mensaje y el PDF adjunto se envían a
-            nuestra función en Vercel, que los entrega con la cuenta de Gmail de Uniautomate. La función no guarda el
-            contenido; solo cuenta cuántos correos envías al día para aplicar el límite por cuenta. Queda una copia en la
-            carpeta "Enviados" de esa cuenta de Gmail.
-          </li>
-          <li>
-            <strong>Tu cuenta de Gmail</strong>: el correo va directo de tu navegador a Gmail, sin pasar por nuestros
-            servidores.
-          </li>
-        </ul>
+        <p>
+          Para enviar correos no hace falta iniciar sesión. El destinatario, el asunto, el mensaje y el PDF adjunto se
+          envían a nuestra función en Vercel, que los entrega con la cuenta de Gmail de Uniautomate. La función no guarda
+          el contenido; solo cuenta cuántos correos se envían al día para aplicar el límite: por cuenta si iniciaste
+          sesión, o por conexión si no. Para contar por conexión guardamos un código calculado a partir de tu dirección IP
+          (un hash), nunca la IP. Queda una copia en la carpeta "Enviados" de esa cuenta de Gmail.
+        </p>
 
         <h2>5. Servicios de terceros</h2>
         <ul>

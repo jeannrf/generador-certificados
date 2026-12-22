@@ -14,6 +14,7 @@ Cada certificado puede llevar un **QR único** que abre su PDF guardado en el **
 ### Robustez
 
 - El progreso se guarda en el navegador tras cada archivo. Si se recarga la página, la subida **se reanuda en la misma carpeta** con los mismos IDs.
+- Solo se reanuda una subida **a medias y con el mismo diseño y datos** (huella `driveDesignKey`: páginas, campos, letra, QR y datos de cada persona). Si la subida ya terminó, o si cambió algo de eso, volver a generar crea **una carpeta nueva con IDs nuevos**, para no dejar en Drive PDF viejos ni mezclar dos versiones. La carpeta anterior no se borra.
 - Subir de nuevo un ID que ya existe devuelve `409` y se cuenta como subido: **nunca se duplican certificados**.
 - Errores temporales y límites de uso de Google se reintentan con espera exponencial.
 - Si la sesión de Google vence a mitad, aparece **"Reconectar y continuar"** y se sube solo lo que falta.

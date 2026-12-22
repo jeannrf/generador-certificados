@@ -121,11 +121,16 @@ export function validateRecipients(
       });
     } else if (cleanedEmail) {
       if (!EMAIL_REGEX.test(cleanedEmail)) {
-        issues.push({
-          severity: 'error',
-          code: 'INVALID_EMAIL',
-          message: 'Formato de correo electrónico inválido',
-        });
+        // Para certificados el correo solo sirve para enviar: la persona igual recibe su PDF
+        issues.push(
+          requireEmail
+            ? { severity: 'error', code: 'INVALID_EMAIL', message: 'Formato de correo electrónico inválido' }
+            : {
+                severity: 'warning',
+                code: 'INVALID_EMAIL',
+                message: 'Correo inválido: se genera su certificado, pero no se le enviará por correo',
+              }
+        );
       } else {
         const lowerEmail = cleanedEmail.toLowerCase();
         if (seenEmails.has(lowerEmail)) {

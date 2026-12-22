@@ -23,6 +23,7 @@ import {
   reconcileFieldsWithTemplate,
 } from '../../domain/fields';
 import { saveSession, loadSession, clearSession } from '../../infra/storage';
+import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import {
   SimplePrerequisiteModal,
   PrerequisiteNoticeModalInfo,
@@ -41,6 +42,8 @@ export const Wizard: React.FC = () => {
   // Lista tal como se subió: se guarda en el historial si hay sesión
   const [listFile, setListFile] = useState<{ name: string; blob: Blob } | null>(null);
   const [prereqModal, setPrereqModal] = useState<PrerequisiteNoticeModalInfo | null>(null);
+  // Lote a medias de una visita anterior: se pregunta antes de seguir con él
+  const [resumeInfo, setResumeInfo] = useState<{ templateName: string; people: number; step: number } | null>(null);
 
   // Restaurar sesión al cargar la página (ante F5)
   useEffect(() => {
@@ -88,6 +91,15 @@ export const Wizard: React.FC = () => {
       } else {
         if (saved.maxStepUnlocked) setMaxStepUnlocked(saved.maxStepUnlocked as WizardStepType);
         if (saved.currentStep) setCurrentStep(saved.currentStep as WizardStepType);
+        // Tras un F5 se sigue sin preguntar; al volver otro día, que la persona elija
+        const navigation = performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined;
+        if (navigation?.type !== 'reload') {
+          setResumeInfo({
+            templateName: tpl?.name ?? 'tu plantilla',
+            people: saved.recipients?.length ?? 0,
+            step: saved.currentStep ?? 1,
+          });
+        }
       }
     });
     return () => {
@@ -356,6 +368,27 @@ export const Wizard: React.FC = () => {
           />
         )}
       </main>
+
+      {/* Cancelar (Escape o clic fuera) conserva el lote: nunca se borra nada sin pulsar el botón */}
+      <ConfirmDialog
+        isOpen={resumeInfo !== null}
+        title="Tienes un lote sin terminar"
+        cancelLabel="Continuar donde quedé"
+        confirmLabel="Empezar uno nuevo"
+        onCancel={() => setResumeInfo(null)}
+        onConfirm={() => {
+          setResumeInfo(null);
+          void handleResetAll();
+        }}
+      >
+        {resumeInfo && (
+          <p className="text-slate-600">
+            Plantilla «{resumeInfo.templateName}»
+            {resumeInfo.people > 0 ? `, ${resumeInfo.people} ${resumeInfo.people === 1 ? 'persona' : 'personas'}` : ''}, paso{' '}
+            {resumeInfo.step} de 5. Si empiezas uno nuevo, se borra lo que tenías cargado.
+          </p>
+        )}
+      </ConfirmDialog>
 
       {/* Modal simple y compacto para requisitos previos */}
       <SimplePrerequisiteModal

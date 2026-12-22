@@ -37,6 +37,8 @@ function request(overrides: Partial<SendEmailInput> = {}): SendEmailInput {
 
 /** Supabase simulado: un usuario válido y un cupo diario en memoria */
 let quota: { used: number; released: number };
+/** Cupo sin cuenta: por clave (hash de IP) */
+let anon: Map<string, number>;
 let supabase: SupabaseServer;
 const deps: SendEmailDeps = { supabase: () => supabase };
 
@@ -49,6 +51,7 @@ beforeEach(() => {
   createTransport.mockClear();
   vi.spyOn(console, 'error').mockImplementation(() => {});
   quota = { used: 0, released: 0 };
+  anon = new Map();
   supabase = {
     getUser: vi.fn(async (token: string) => (token === 'token-valido' ? { id: 'user-1', email: 'org@uni.pe' } : null)),
     consumeQuota: vi.fn(async (_id: string, limit: number) => {
@@ -60,6 +63,16 @@ beforeEach(() => {
     releaseQuota: vi.fn(async () => {
       quota.used--;
       quota.released++;
+    }),
+    consumeQuotaAnon: vi.fn(async (key: string, limit: number) => {
+      const used = anon.get(key) ?? 0;
+      if (used >= limit) return -1;
+      anon.set(key, used + 1);
+      return limit - used - 1;
+    }),
+    remainingQuotaAnon: vi.fn(async (key: string, limit: number) => Math.max(limit - (anon.get(key) ?? 0), 0)),
+    releaseQuotaAnon: vi.fn(async (key: string) => {
+      anon.set(key, Math.max((anon.get(key) ?? 0) - 1, 0));
     }),
   };
 });
@@ -195,14 +208,36 @@ describe('/api/send-email - flujo completo', () => {
 });
 
 describe('/api/send-email - cuentas y cupo por usuario', () => {
-  it('exige sesión: sin token o con un token inválido responde 401 sin tocar Gmail', async () => {
-    for (const authorization of [undefined, '', 'token-valido', 'Bearer ', 'Bearer otro-token']) {
-      const result = await send(request({ authorization }));
-      expect(result.status).toBe(401);
-      expect(result.json.ok).toBe(false);
-    }
+  it('con un token de sesión inválido o vencido responde 401 sin tocar Gmail', async () => {
+    const result = await send(request({ authorization: 'Bearer otro-token' }));
+    expect(result.status).toBe(401);
+    expect(result.json.ok).toBe(false);
     expect(sendMail).not.toHaveBeenCalled();
     expect(supabase.consumeQuota).not.toHaveBeenCalled();
+  });
+
+  it('sin sesión envía igual, con un cupo por conexión guardado como hash de la IP', async () => {
+    for (const authorization of [undefined, '', 'Bearer ']) {
+      expect((await send(request({ authorization, ip: '10.1.1.1' }))).status).toBe(200);
+    }
+    const other = await send(request({ authorization: undefined, ip: '10.1.1.2' }));
+    expect(other.json.remainingQuota).toBe(599);
+    expect(supabase.consumeQuota).not.toHaveBeenCalled();
+    const keys = (supabase.consumeQuotaAnon as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0] as string);
+    expect(new Set(keys).size).toBe(2);
+    expect(keys.every((k) => /^ip:[0-9a-f]{32}$/.test(k) && !k.includes('10.1.1'))).toBe(true);
+    expect(anon.get(keys[0])).toBe(3);
+  });
+
+  it('sin sesión, al llegar al límite diario responde 429 y si Gmail falla devuelve el cupo', async () => {
+    const input = request({ authorization: undefined, ip: '10.2.0.1' });
+    input.env.dailyLimitPerUser = 1;
+    expect((await send(input)).status).toBe(200);
+    expect((await send(input)).status).toBe(429);
+    sendMail.mockRejectedValue(new Error('timeout'));
+    const fresh = request({ authorization: undefined, ip: '10.2.0.2' });
+    expect((await send(fresh)).status).toBe(502);
+    expect([...anon.values()]).toEqual([1, 0]);
   });
 
   it('cuenta el cupo del usuario y avisa cuántos quedan', async () => {
@@ -213,7 +248,7 @@ describe('/api/send-email - cuentas y cupo por usuario', () => {
     expect(supabase.consumeQuota).toHaveBeenCalledWith('user-1', 600);
   });
 
-  it('al llegar al límite diario responde 429 y propone enviar desde la propia cuenta', async () => {
+  it('al llegar al límite diario responde 429 y avisa que continúe mañana', async () => {
     const input = request();
     input.env.dailyLimitPerUser = 2;
     expect((await send({ ...input, ip: '10.9.0.1' })).status).toBe(200);
@@ -221,7 +256,7 @@ describe('/api/send-email - cuentas y cupo por usuario', () => {
     const blocked = await send({ ...input, ip: '10.9.0.3' });
     expect(blocked.status).toBe(429);
     expect(blocked.json.remainingQuota).toBe(0);
-    expect(String(blocked.json.error)).toMatch(/tu propia cuenta de Gmail/);
+    expect(String(blocked.json.error)).toMatch(/Continúa mañana/);
     expect(sendMail).toHaveBeenCalledTimes(2);
   });
 
@@ -255,8 +290,11 @@ describe('/api/send-email - cuentas y cupo por usuario', () => {
     expect(result).toEqual({ status: 200, json: { ok: true, limit: 600, remainingQuota: 599 } });
     expect(supabase.consumeQuota).toHaveBeenCalledTimes(1);
     expect(sendMail).toHaveBeenCalledTimes(1);
-    // También exige sesión
-    expect((await send(request({ body: { action: 'quota' }, authorization: undefined }))).status).toBe(401);
+    // Sin sesión responde el cupo de la conexión
+    expect(await send(request({ body: { action: 'quota' }, authorization: undefined, ip: '10.3.0.1' }))).toEqual({
+      status: 200,
+      json: { ok: true, limit: 600, remainingQuota: 600 },
+    });
   });
 });
 

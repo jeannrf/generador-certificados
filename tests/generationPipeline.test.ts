@@ -140,12 +140,14 @@ describe('Generación de punta a punta (lista → PDF → ZIP)', () => {
     ]);
 
     const zip = await generate(tpl, fields, recipients);
+    // El correo inválido no deja a Luis sin certificado; solo la fila sin nombre se omite
     expect(Object.keys(zip).sort()).toEqual([
       'Ana Pérez - Certificado (2).pdf',
       'Ana Pérez - Certificado (3).pdf',
       'Ana Pérez - Certificado.pdf',
+      'Luis Soto - Certificado.pdf',
     ]);
     const courses = await Promise.all(Object.values(zip).map(pdfText));
-    expect(courses.map((t) => ['IA', 'Datos', 'Redes'].find((c) => t.includes(c))).sort()).toEqual(['Datos', 'IA', 'Redes']);
+    expect(courses.map((t) => ['IA', 'Datos', 'Redes'].find((c) => t.includes(c))).sort()).toEqual(['Datos', 'IA', 'IA', 'Redes']);
   });
 });
