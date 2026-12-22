@@ -13,6 +13,8 @@ export function useGmailSender(enabled: boolean, preferredAccount?: string) {
   const [account, setAccount] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Hasta que cargue el script de Google el botón espera: un clic antes no abriría la ventana
+  const [ready, setReady] = useState(false);
 
   // Cargar el script de Google antes del clic, para que la ventana no la bloquee el navegador
   useEffect(() => {
@@ -23,6 +25,7 @@ export function useGmailSender(enabled: boolean, preferredAccount?: string) {
         if (cancelled) return;
         sessionRef.current = session;
         senderRef.current = createGmailSender({ getToken: session.getToken, onUnauthorized: session.invalidate });
+        setReady(true);
       })
       .catch((err) => !cancelled && setError(err instanceof Error ? err.message : 'No se pudo cargar Google.'));
     return () => {
@@ -63,6 +66,7 @@ export function useGmailSender(enabled: boolean, preferredAccount?: string) {
 
   return {
     available: Boolean(clientId),
+    ready,
     preferredAccount,
     account,
     connecting,

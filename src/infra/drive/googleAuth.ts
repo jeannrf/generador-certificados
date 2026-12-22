@@ -175,13 +175,14 @@ export async function prepareGoogleSession(clientId: string, options: GoogleSess
     error_callback: (error) => {
       const current = pending;
       pending = null;
-      current?.reject(
-        new DriveAuthError(
-          error.type === 'popup_closed'
-            ? 'Cerraste la ventana de Google antes de terminar.'
-            : 'No se pudo abrir la ventana de Google. Permite las ventanas emergentes para este sitio.'
-        )
-      );
+      console.warn('[Google OAuth] error_callback', error);
+      const message =
+        error.type === 'popup_closed'
+          ? 'Cerraste la ventana de Google antes de terminar.'
+          : error.type === 'popup_failed_to_open'
+            ? 'El navegador bloqueó la ventana de Google. Permite las ventanas emergentes para este sitio y vuelve a intentarlo.'
+            : `Google no pudo completar el acceso${error.message ? `: ${error.message}` : ''}. Vuelve a intentarlo.`;
+      current?.reject(new DriveAuthError(message));
     },
   });
 

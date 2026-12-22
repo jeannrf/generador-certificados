@@ -40,7 +40,6 @@ import { triggerDownload } from '../../infra/zipExporter';
 import { buildMimeMessage } from '../../infra/email/gmailClient';
 import { APP_SENDER, buildEmailUpdates } from '../../domain/history';
 import { useAuth } from '../auth/AuthProvider';
-import { GoogleSignInButton } from '../auth/GoogleSignInButton';
 import { useGmailSender } from './useGmailSender';
 import {
   Send,
@@ -164,9 +163,12 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
 }) => {
   const copy = COPY[variant];
   const auth = useAuth();
-  // Con cuentas activas, enviar exige iniciar sesión (el servidor también lo exige)
-  const needsSignIn = auth.status === 'signedOut' || auth.status === 'loading';
-  const [senderMode, setSenderModeState] = useState<SenderMode | null>(() => loadSenderMode());
+  // Todos envían con la cuenta de Uniautomate, con o sin sesión (ADR-012, 2026-12-22). El envío con el
+  // Gmail propio queda en el código pero oculto: sin verificar la app, Google muestra un aviso que asusta.
+  const SENDER_OPTIONS: SenderMode[] = ['app'];
+  const [storedSenderMode, setSenderModeState] = useState<SenderMode | null>(() => loadSenderMode() ?? 'app');
+  const senderMode: SenderMode | null =
+    storedSenderMode && SENDER_OPTIONS.includes(storedSenderMode) ? storedSenderMode : SENDER_OPTIONS[0];
   const setSenderMode = (mode: SenderMode) => {
     setSenderModeState(mode);
     saveSenderMode(mode);
@@ -182,11 +184,11 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
   // Con la cuenta propia, el conteo local es por cuenta de Gmail
   const gmailAccount = senderMode === 'gmail' ? gmail.account : null;
   useEffect(() => {
-    // Se consulta aunque aún no se haya elegido: la opción muestra el límite antes de elegir
-    if (auth.status !== 'signedIn') return;
+    // Con sesión, el cupo de la persona; sin sesión, el de su conexión
+    if (auth.status === 'loading') return;
     let active = true;
     auth.getAccessToken().then(async (token) => {
-      const quota = token ? await fetchAppQuota(token) : null;
+      const quota = await fetchAppQuota(token ?? undefined);
       if (active && quota) setAppQuota(quota);
     });
     return () => {
@@ -234,7 +236,12 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
   };
 
   // Sección chiquita requerida: "pon tu correo y prueba"
-  const [testEmail, setTestEmail] = useState('');
+  const [testEmail, setTestEmail] = useState(() => auth.user?.email ?? '');
+  // La prueba va por defecto al correo de la sesión: un clic en vez de escribirlo
+  useEffect(() => {
+    const own = auth.user?.email || gmail.account;
+    if (own) setTestEmail((current) => current || own);
+  }, [auth.user?.email, gmail.account]);
   const [isSendingTest, setIsSendingTest] = useState(false);
   const [testFeedback, setTestFeedback] = useState<{
     type: 'success' | 'error';
@@ -253,7 +260,10 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
 
   // Envío masivo
   const recipientsWithEmail = recipients.filter(
-    (r) => r.email && r.email.trim() !== '' && !r.issues.some((i) => i.severity === 'error')
+    (r) =>
+      r.email &&
+      r.email.trim() !== '' &&
+      !r.issues.some((i) => i.severity === 'error' || i.code === 'INVALID_EMAIL')
   );
 
   // Envío en curso o recuperado de una sesión anterior (persistido tras cada correo)
@@ -714,6 +724,9 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
   const summary = campaign ? summarizeCampaign(campaign) : null;
   const unsentCount = summary ? summary.failed + summary.unconfirmed + summary.pending : 0;
   const isRunning = runStatus !== 'idle';
+  // Mientras se envía, "sin confirmar" es el correo en curso: no es un fallo todavía
+  const sendingNow = summary && isRunning ? summary.unconfirmed : 0;
+  const failedCount = summary ? summary.failed + (isRunning ? 0 : summary.unconfirmed) : 0;
   // Cupo que corresponde a la cuenta elegida: el de Uniautomate lo lleva el servidor; el de Gmail propio, este navegador
   const gmailQuota = gmailAccount ? summarizeDailyQuota(sendLog, Date.now(), gmailDailyLimit(gmailAccount)) : null;
   const remainingToday =
@@ -722,7 +735,7 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
   const campaignRecords = campaign ? getCampaignRecords(campaign) : [];
   const filteredRecords = campaignRecords.filter((r) => {
     if (resultsFilter === 'sent') return r.status === 'sent';
-    if (resultsFilter === 'failed') return r.status === 'error' || r.status === 'sending';
+    if (resultsFilter === 'failed') return r.status === 'error' || (!isRunning && r.status === 'sending');
     if (resultsFilter === 'pending') return r.status === 'pending';
     return true;
   });
@@ -935,13 +948,14 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
         </Card>
       )}
 
-      {needsSignIn ? (
-        <SignInGate loading={auth.status === 'loading'} />
+      {auth.status === 'loading' ? (
+        <p className="text-sm text-slate-600">Cargando…</p>
       ) : (
         <>
           <SenderPicker
             mode={senderMode}
             onChange={setSenderMode}
+            allowed={SENDER_OPTIONS}
             gmail={gmail}
             disabled={isRunning}
             appQuota={appQuota}
@@ -1073,14 +1087,17 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
                     label={
                       isRunning
                         ? `Lote actual: ${runProgress.current} de ${runProgress.total}`
-                        : `${summary.sent} enviados, ${summary.failed + summary.unconfirmed} fallidos, ${summary.pending} pendientes`
+                        : `${summary.sent} enviados, ${failedCount} fallidos, ${summary.pending} pendientes`
                     }
                   />
 
                   <div className="flex flex-wrap items-center gap-1.5 text-xs">
                     <Badge variant="success" size="sm">{summary.sent} enviados</Badge>
-                    {summary.failed + summary.unconfirmed > 0 && (
-                      <Badge variant="error" size="sm">{summary.failed + summary.unconfirmed} fallidos</Badge>
+                    {failedCount > 0 && (
+                      <Badge variant="error" size="sm">{failedCount} fallidos</Badge>
+                    )}
+                    {sendingNow > 0 && (
+                      <Badge variant="neutral" size="sm">{sendingNow} enviando</Badge>
                     )}
                     {summary.pending > 0 && (
                       <Badge variant="neutral" size="sm">{summary.pending} pendientes</Badge>
@@ -1187,7 +1204,7 @@ export const EmailDispatcherSection: React.FC<EmailDispatcherSectionProps> = ({
               {([
                 ['all', `Todos (${summary.total})`],
                 ['sent', `Enviados (${summary.sent})`],
-                ['failed', `Fallidos (${summary.failed + summary.unconfirmed})`],
+                ['failed', `Fallidos (${failedCount})`],
                 ['pending', `Pendientes (${summary.pending})`],
               ] as [ResultsFilter, string][]).map(([key, label]) => (
                 <button
@@ -1353,29 +1370,18 @@ const SendSummary: React.FC<{
   );
 };
 
-/** Con cuentas activas, enviar correos exige iniciar sesión */
-const SignInGate: React.FC<{ loading: boolean }> = ({ loading }) => (
-  <Card className="space-y-4 p-5 sm:p-6">
-    <div>
-      <h4 className="text-base font-bold text-[#0F2E2B]">Inicia sesión para enviar</h4>
-      <p className="mt-1 text-sm text-slate-600">
-        Así cada envío queda en tu historial. Tu mensaje y tu lista no se pierden al iniciar sesión.
-      </p>
-    </div>
-    {loading ? <p className="text-sm text-slate-600">Cargando…</p> : <GoogleSignInButton width={260} />}
-  </Card>
-);
-
 const SenderPicker: React.FC<{
   mode: SenderMode | null;
   onChange: (mode: SenderMode) => void;
+  /** Opciones que se muestran */
+  allowed: SenderMode[];
   gmail: ReturnType<typeof useGmailSender>;
   disabled: boolean;
   appQuota: { limit: number; remaining: number } | null;
   gmailQuota: { limit: number; sent: number; remaining: number; nextReleaseAt?: number } | null;
   formatDateTime: (date: number) => string;
-}> = ({ mode, onChange, gmail, disabled, appQuota, gmailQuota, formatDateTime }) => {
-  const options: { value: SenderMode; title: string; detail: string }[] = [
+}> = ({ mode, onChange, allowed, gmail, disabled, appQuota, gmailQuota, formatDateTime }) => {
+  const allOptions: { value: SenderMode; title: string; detail: string }[] = [
     {
       value: 'app',
       title: 'Desde la cuenta de Uniautomate',
@@ -1390,6 +1396,8 @@ const SenderPicker: React.FC<{
         'Salen de tu bandeja, con tu nombre. Gmail permite unos 500 por día en una cuenta personal y unos 2000 en una institucional (Google Workspace).',
     },
   ];
+  const options = allOptions.filter((o) => allowed.includes(o.value));
+  const single = options.length === 1;
 
   // Barra de cupo de la opción elegida
   let quota: { used: number; limit: number; remaining: number; note: string } | null = null;
@@ -1416,8 +1424,10 @@ const SenderPicker: React.FC<{
     <Card className="p-0">
       <fieldset disabled={disabled} className="disabled:opacity-60">
         <legend className="block w-full border-b border-[#0F2E2B]/[0.08] px-4 pt-4 pb-3 sm:px-5">
-          <span className="block text-base font-bold text-[#0F2E2B]">¿Desde qué cuenta quieres enviar los correos?</span>
-          {!mode && <span className="mt-0.5 block text-sm font-normal text-slate-600">Elige una opción para continuar.</span>}
+          <span className="block text-base font-bold text-[#0F2E2B]">
+            {single ? 'Cuenta de envío' : '¿Desde qué cuenta quieres enviar los correos?'}
+          </span>
+          {!mode && !single && <span className="mt-0.5 block text-sm font-normal text-slate-600">Elige una opción para continuar.</span>}
         </legend>
         <div className="divide-y divide-[#0F2E2B]/[0.08]">
           {options.map((option) => (
@@ -1433,7 +1443,8 @@ const SenderPicker: React.FC<{
                 value={option.value}
                 checked={mode === option.value}
                 onChange={() => onChange(option.value)}
-                className="mt-1 h-4 w-4 accent-[#208077]"
+                // Con una sola opción no hay nada que elegir: el círculo sobra (queda para lectores de pantalla)
+                className={single ? 'sr-only' : 'mt-1 h-4 w-4 accent-[#208077]'}
               />
               <span className="min-w-0">
                 <span className="block text-sm font-semibold text-[#0F2E2B]">{option.title}</span>
@@ -1464,7 +1475,7 @@ const SenderPicker: React.FC<{
                   Los correos saldrán de <strong className="font-semibold text-[#0F2E2B]">{gmail.preferredAccount}</strong>
                 </p>
               )}
-              <Button size="sm" onClick={() => gmail.connect()} isLoading={gmail.connecting} disabled={disabled}>
+              <Button size="sm" onClick={() => gmail.connect()} isLoading={gmail.connecting || !gmail.ready} disabled={disabled}>
                 {gmail.preferredAccount ? 'Permitir envío desde Gmail' : 'Conectar cuenta de Gmail'}
               </Button>
               {gmail.preferredAccount && (

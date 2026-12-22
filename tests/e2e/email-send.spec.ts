@@ -213,15 +213,19 @@ test.describe('Envío de correos', () => {
 });
 
 test.describe('Envío de correos sin sesión', () => {
-  test('pide iniciar sesión antes de enviar y no llama al servidor', async ({ page }) => {
+  test('sin cuenta se envía con la cuenta de Uniautomate, sin pedir iniciar sesión', async ({ page }) => {
     await mockSupabase(page);
-    const sent = await mockSendEmail(page, () => ({ status: 200, body: { ok: true } }));
+    const sent = await mockSendEmail(page, () => ({ status: 200, body: { ok: true, remainingQuota: 599, limit: 600 } }));
     await loadContacts(page);
     await writeMessage(page, { chooseSender: false });
-    await expect(page.getByRole('heading', { name: 'Inicia sesión para enviar' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Enviar prueba' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /Revisar y enviar/ })).toHaveCount(0);
-    expect(sent).toHaveLength(0);
+    await expect(page.getByRole('heading', { name: 'Inicia sesión para enviar' })).toHaveCount(0);
+    await expect(page.getByText('Cuenta de envío')).toBeVisible();
+    await expect(page.getByRole('radio', { name: /Desde la cuenta de Uniautomate/ })).toBeChecked();
+    await expect(page.getByRole('radio', { name: /Desde tu cuenta de Gmail/ })).toHaveCount(0);
+    await page.getByRole('button', { name: /^Revisar y enviar a \d+ personas?$/ }).click();
+    const dialog = page.getByRole('alertdialog');
+    await dialog.getByRole('button', { name: /^Enviar a \d+ personas?$/ }).click();
+    await expect(page.getByRole('heading', { name: '¡Envío completado!' })).toBeVisible({ timeout: 20000 });
+    expect(sent.length).toBeGreaterThan(0);
   });
 });
-

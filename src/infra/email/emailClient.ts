@@ -180,11 +180,14 @@ export async function sendEmail(
 }
 
 /** Cupo de hoy con el Gmail de Uniautomate (no gasta ningún envío). null si no se pudo leer. */
-export async function fetchAppQuota(accessToken: string): Promise<{ limit: number; remaining: number } | null> {
+export async function fetchAppQuota(accessToken?: string): Promise<{ limit: number; remaining: number } | null> {
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    // Sin sesión el servidor responde el cupo de la conexión
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
     const response = await fetch(SEND_EMAIL_ENDPOINT, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+      headers,
       body: JSON.stringify({ action: 'quota' }),
     });
     const data = await response.json().catch(() => null);

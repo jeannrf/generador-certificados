@@ -15,6 +15,7 @@ import {
   fieldsForPage,
   getNameField,
   resolveFieldText,
+  usesDriveLink,
 } from '../../domain/fields';
 import { getPageForField } from '../../domain/templatePages';
 import { SAMPLE_DRIVE_URL } from '../../domain/drive';
@@ -423,6 +424,11 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
               <FieldTextOverlay key={field.id} field={field} text={text || '—'} fontSizePx={fontSizePx} />
             ))}
           </div>
+          {usesDriveLink(fields) && (
+            <p className="mt-2 text-sm text-slate-600">
+              El QR de la vista previa es de ejemplo. Al generar, cada certificado lleva el suyo, que abre su propio PDF en Drive.
+            </p>
+          )}
 
           <div className="mt-3 flex items-center justify-between text-sm">
             <Button

@@ -69,9 +69,9 @@ test.describe('Generador de Certificados — Flujo E2E Completo', () => {
 
     // Sección de envío por correo, disponible tras generar
     await expect(page.getByLabel('Asunto', { exact: true })).toBeVisible();
-    // Hasta elegir la cuenta remitente no aparecen los botones de envío
-    await expect(page.getByText('¿Desde qué cuenta quieres enviar los correos?')).toBeVisible();
-    await expect(page.locator('input[placeholder="tu.correo@ejemplo.com"]')).toHaveCount(0);
+    // La cuenta de Uniautomate viene elegida: los botones de envío están desde el inicio
+    await expect(page.getByText('Cuenta de envío')).toBeVisible();
+    await expect(page.getByRole('radio', { name: /Desde la cuenta de Uniautomate/ })).toBeChecked();
     await chooseUniautomateSender(page);
     await expect(page.locator('input[placeholder="tu.correo@ejemplo.com"]')).toBeVisible();
     await expect(page.locator('button:has-text("Enviar prueba")')).toBeVisible();

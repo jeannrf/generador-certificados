@@ -5,6 +5,7 @@ import {
   defaultFolderName,
   DriveBatch,
   driveBatchKey,
+  driveDesignKey,
   driveFileUrl,
   driveFolderUrl,
   sameAccount,
@@ -27,6 +28,16 @@ interface UseDriveUploadArgs {
   preferredAccount?: string;
 }
 
+/**
+ * La subida guardada de este lote, solo si quedó a medias y con el mismo diseño y datos
+ * (para reanudarla sin duplicar ni mezclar PDF de dos versiones distintas).
+ */
+function loadUnfinishedBatch(batchKey: string, designKey: string, recipientIds: string[]): DriveBatch | null {
+  const saved = loadDriveBatch(batchKey);
+  if (!saved || saved.designKey !== designKey) return null;
+  return pendingRecipientIds(saved, recipientIds).length > 0 ? saved : null;
+}
+
 function describeError(err: unknown): string {
   if (err instanceof Error) return err.message;
   return 'Ocurrió un error inesperado con Google Drive.';
@@ -41,6 +52,7 @@ export function useDriveUpload({ template, fields, recipients, preferredAccount 
   const needsDrive = usesDriveLink(fields);
   const recipientIds = useMemo(() => recipients.map((r) => r.id), [recipients]);
   const batchKey = useMemo(() => driveBatchKey(template.id, recipientIds), [template.id, recipientIds]);
+  const designKey = useMemo(() => driveDesignKey(template, fields, recipients), [template, fields, recipients]);
 
   const [enabled, setEnabled] = useState<boolean>(Boolean(clientId) && needsDrive);
   const [folderName, setFolderName] = useState(() => defaultFolderName(template.name, new Date()));
@@ -49,7 +61,7 @@ export function useDriveUpload({ template, fields, recipients, preferredAccount 
   const [connecting, setConnecting] = useState(false);
   const [status, setStatus] = useState<DriveUploadStatus>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [batch, setBatch] = useState<DriveBatch | null>(() => loadDriveBatch(batchKey));
+  const [batch, setBatch] = useState<DriveBatch | null>(() => loadUnfinishedBatch(batchKey, designKey, recipientIds));
   const [failedIds, setFailedIds] = useState<string[]>([]);
 
   const sessionRef = useRef<DriveSession | null>(null);
@@ -109,15 +121,16 @@ export function useDriveUpload({ template, fields, recipients, preferredAccount 
   };
 
   /**
-   * Primer paso al pulsar "Comenzar Generación". Debe llamarse antes de cualquier otro `await`
-   * del clic: si el token venció, vuelve a abrir la ventana de Google. Devuelve false si Drive no está activo.
+   * Primer paso al pulsar "Generar". Debe llamarse antes de cualquier otro `await` del clic: si aún no hay
+   * cuenta conectada (o el token venció), abre la ventana de Google ahí mismo, así no hace falta un botón aparte
+   * para dar el permiso. Devuelve false si Drive no está activo.
    */
   const begin = async (): Promise<boolean> => {
     if (!active) return false;
     const session = sessionRef.current;
     const client = clientRef.current;
-    if (!session || !client || !accountEmail) {
-      throw new DriveAuthError('Conecta tu cuenta de Google para guardar los certificados en Drive.');
+    if (!session || !client) {
+      throw new DriveAuthError('El inicio de sesión de Google todavía se está cargando. Inténtalo en unos segundos.');
     }
 
     setStatus('preparing');
@@ -125,16 +138,23 @@ export function useDriveUpload({ template, fields, recipients, preferredAccount 
     setFailedIds([]);
     authLostRef.current = false;
     try {
-      await session.getToken(accountEmail);
+      // Sin cuenta conectada: la de la sesión de la app (un clic en Permitir) o, sin sesión, elegir en Google
+      if (accountEmail) await session.getToken(accountEmail);
+      else if (preferredAccount) await session.connectAs(preferredAccount);
+      else await session.signIn();
 
-      // Si hubo que volver a entrar, confirmar que sigue siendo la misma cuenta antes de crear nada
       const connectedEmail = await client.getAccountEmail();
-      if (!sameAccount(connectedEmail, accountEmail)) {
+      if (!accountEmail) {
+        setAccountEmail(connectedEmail);
+      } else if (!sameAccount(connectedEmail, accountEmail)) {
+        // Si hubo que volver a entrar, confirmar que sigue siendo la misma cuenta antes de crear nada
         setAccountEmail(connectedEmail);
         throw new DriveAuthError(`Ahora estás conectado como ${connectedEmail}. Revisa la cuenta y vuelve a generar.`);
       }
 
-      const saved = loadDriveBatch(batchKey);
+      // Solo se reanuda una subida a medias con el mismo diseño; si ya terminó o cambió algo
+      // (letra, páginas, QR, datos), volver a generar crea una carpeta nueva con los PDF nuevos
+      const saved = loadUnfinishedBatch(batchKey, designKey, recipientIds);
       if (saved && (!saved.accountEmail || sameAccount(saved.accountEmail, connectedEmail))) {
         // Reanudar en la misma carpeta con los mismos IDs: nada se duplica
         updateBatch(saved);
@@ -146,6 +166,7 @@ export function useDriveUpload({ template, fields, recipients, preferredAccount 
         const ids = await client.generateIds(recipientIds.length);
         updateBatch({
           batchKey,
+          designKey,
           folderId: folder.id,
           folderName: name,
           accountEmail: connectedEmail,

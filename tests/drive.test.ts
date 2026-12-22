@@ -3,6 +3,7 @@ import {
   defaultFolderName,
   DriveBatch,
   driveBatchKey,
+  driveDesignKey,
   driveFileUrl,
   idRequestSizes,
   pendingRecipientIds,
@@ -71,6 +72,22 @@ describe('Drive - reglas de dominio', () => {
   it('identifica un lote por plantilla y personas, sin importar el orden', () => {
     expect(driveBatchKey('tpl', ['b', 'a'])).toBe(driveBatchKey('tpl', ['a', 'b']));
     expect(driveBatchKey('tpl', ['a'])).not.toBe(driveBatchKey('tpl', ['a', 'b']));
+  });
+
+  it('la huella del diseño cambia con la letra, las páginas, el QR o los datos, y no con otra cosa', () => {
+    const page = { id: 'p1', sourceName: 'a.pdf', kind: 'pdf', bytes: new Uint8Array(10), mimeType: 'application/pdf', widthPt: 842, heightPt: 595, previewUrl: 'blob:1' };
+    const template = { id: 'tpl', name: 'a.pdf', pages: [page] } as unknown as Parameters<typeof driveDesignKey>[0];
+    const name = createNameField('p1', page as never);
+    const people = [{ id: 'r1', rowNumber: 2, name: 'Ana', extra: {}, issues: [] }];
+    const base = driveDesignKey(template, [name], people);
+
+    // Lo mismo, aunque cambie la vista previa o los avisos: misma huella (se puede reanudar)
+    expect(driveDesignKey({ ...template, pages: [{ ...page, previewUrl: 'blob:2' }] } as never, [{ ...name }], [{ ...people[0], issues: [{ severity: 'warning', code: 'TRIMMED', message: 'x' }] }])).toBe(base);
+    // Cambios que alteran los PDF: otra huella (carpeta nueva)
+    expect(driveDesignKey(template, [{ ...name, maxFontSize: name.maxFontSize + 2 }], people)).not.toBe(base);
+    expect(driveDesignKey(template, [name, createQrField(page, [name])], people)).not.toBe(base);
+    expect(driveDesignKey({ ...template, pages: [page, { ...page, id: 'p2' }] } as never, [name], people)).not.toBe(base);
+    expect(driveDesignKey(template, [name], [{ ...people[0], name: 'Ana María' }])).not.toBe(base);
   });
 
   it('calcula quiénes faltan por subir', () => {

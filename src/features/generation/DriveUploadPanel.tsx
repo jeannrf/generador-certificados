@@ -56,33 +56,28 @@ export const DriveUploadOptions: React.FC<{ drive: DriveUpload }> = ({ drive }) 
               </button>
             </div>
           ) : drive.preferredAccount ? (
-            <div className="space-y-2 text-sm">
+            // El permiso se pide al pulsar "Generar": no hace falta un clic más aquí
+            <div className="space-y-1 text-sm">
               <p className="text-slate-600">
                 Se guardará en el Drive de <span className="font-semibold text-[#0F2E2B]">{drive.preferredAccount}</span>
               </p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => drive.connect()}
-                disabled={drive.connecting}
-                leftIcon={drive.connecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <GoogleIcon />}
-              >
-                Permitir acceso a Drive
-              </Button>
-              <button type="button" onClick={() => drive.connect(true)} disabled={drive.connecting} className="block font-semibold text-[#208077] underline underline-offset-2 disabled:opacity-50 cursor-pointer">
+              <button type="button" onClick={() => drive.connect(true)} disabled={drive.connecting} className="font-semibold text-[#208077] underline underline-offset-2 disabled:opacity-50 cursor-pointer">
                 ¿Quieres guardarlo en otra cuenta?
               </button>
             </div>
           ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => drive.connect()}
-              disabled={drive.connecting}
-              leftIcon={drive.connecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <GoogleIcon />}
-            >
-              Conectar con Google
-            </Button>
+            <div className="space-y-2 text-sm">
+              <p className="text-slate-600">Al generar, Google te pedirá la cuenta donde guardarlos.</p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => drive.connect(true)}
+                disabled={drive.connecting}
+                leftIcon={drive.connecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <GoogleIcon />}
+              >
+                Elegir cuenta ahora
+              </Button>
+            </div>
           )}
 
           {drive.resumable && drive.batch ? (

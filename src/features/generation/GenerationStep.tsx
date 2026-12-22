@@ -6,6 +6,8 @@ import { StepActions } from '../../ui/StepActions';
 import { ProgressBar } from '../../ui/ProgressBar';
 import { composeCertificatePdf } from '../../infra/pdfComposer';
 import { formatCertificateFileName } from '../../domain/validation';
+import { transformTextCase } from '../../domain/normalization';
+import { getNameField } from '../../domain/fields';
 import { TemplateFileError } from '../../domain/templatePages';
 import { createZipArchive, triggerDownload, FileToZip } from '../../infra/zipExporter';
 import { EmailDispatcherSection } from './EmailDispatcherSection';
@@ -68,6 +70,8 @@ export const GenerationStep: React.FC<GenerationStepProps> = ({
   >({});
 
   const [confirmingReset, setConfirmingReset] = useState<boolean>(false);
+  // Hay un QR que abre el PDF en Drive pero Drive está apagado: los PDF saldrían sin QR
+  const [confirmingNoQr, setConfirmingNoQr] = useState<boolean>(false);
   // Qué pasó con cada persona: se guarda en el historial de la cuenta
   const [result, setResult] = useState<GenerationResult | null>(null);
   const batchHistory = useCertificateHistory({
@@ -82,9 +86,10 @@ export const GenerationStep: React.FC<GenerationStepProps> = ({
   const isCancelledRef = useRef(false);
 
   const sampleRecipient = validRecipients[0] || { name: 'Ana María Pérez Rodríguez' };
+  // Igual que el PDF real: el nombre con el formato del campo (p. ej. "José Pérez" y no "JOSÉ PÉREZ")
   const sampleFileName = formatCertificateFileName(
     fileNamePattern,
-    sampleRecipient.name,
+    transformTextCase(sampleRecipient.name, getNameField(fields)?.textCase ?? 'original'),
     sampleRecipient.extra
   );
 
@@ -328,10 +333,26 @@ export const GenerationStep: React.FC<GenerationStepProps> = ({
           <StepActions
             onBack={onBack}
             primaryLabel={`Generar ${certificateLabel(validRecipients.length)}`}
-            onPrimary={startGeneration}
-            primaryDisabled={drive.active && !drive.accountEmail}
-            disabledReason="Conecta tu cuenta de Google o desactiva Drive"
+            onPrimary={() => (drive.needsDrive && !drive.active ? setConfirmingNoQr(true) : startGeneration())}
+            // Sin cuenta de Drive conectada no se bloquea: el clic en Generar abre la ventana de Google
+            primaryDisabled={drive.connecting}
           />
+          <ConfirmDialog
+            isOpen={confirmingNoQr}
+            title="Los certificados saldrán sin QR"
+            cancelLabel="Volver"
+            confirmLabel="Generar sin QR"
+            onCancel={() => setConfirmingNoQr(false)}
+            onConfirm={() => {
+              setConfirmingNoQr(false);
+              void startGeneration();
+            }}
+          >
+            <p className="text-slate-600">
+              Tu diseño tiene un QR que abre el PDF en Google Drive, pero no se guardarán en Drive. Activa «Guardar en mi
+              Google Drive» para incluirlo.
+            </p>
+          </ConfirmDialog>
         </>
       )}
 

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { createRateLimiter, INLINE_IMAGE_CID, isAllowedOrigin, rateLimits, validateEmailRequest } from './emailGuard.js';
 import { bearerToken, createSupabaseServer, SupabaseServer, SupabaseServerConfig } from './supabaseServer.js';
@@ -62,27 +63,41 @@ export async function processSendEmail(input: SendEmailInput, deps: SendEmailDep
     return { status: 503, json: { ok: false, error: 'El servicio de correo no está configurado.' } };
   }
 
-  // Solo personas con cuenta: así el cupo es por usuario y nadie usa el Gmail de la app de forma anónima
-  const token = bearerToken(input.authorization);
-  if (!token) {
-    return { status: 401, json: { ok: false, error: 'Inicia sesión para enviar correos.' } };
-  }
+  // La cuenta es opcional (ADR-012): con sesión el cupo es por usuario; sin sesión, por conexión
+  // (hash de la IP, guardado en la base para que valga en todas las instancias de la función).
   const supabase = (deps.supabase ?? createSupabaseServer)({ url: supabaseUrl, secretKey: supabaseKey });
-  let accountId: string;
-  try {
-    const account = await supabase.getUser(token);
-    if (!account) return { status: 401, json: { ok: false, error: 'Tu sesión venció. Vuelve a iniciar sesión.' } };
-    accountId = account.id;
-  } catch (error) {
-    console.error('send-email: no se pudo verificar la sesión', error);
-    return { status: 503, json: { ok: false, error: 'No se pudo verificar tu sesión. Intenta de nuevo en unos minutos.' } };
+  const token = bearerToken(input.authorization);
+  let quota: { consume: () => Promise<number>; remaining: () => Promise<number>; release: () => Promise<void> };
+  const limit = input.env.dailyLimitPerUser;
+  if (token) {
+    let accountId: string;
+    try {
+      const account = await supabase.getUser(token);
+      if (!account) return { status: 401, json: { ok: false, error: 'Tu sesión venció. Vuelve a iniciar sesión.' } };
+      accountId = account.id;
+    } catch (error) {
+      console.error('send-email: no se pudo verificar la sesión', error);
+      return { status: 503, json: { ok: false, error: 'No se pudo verificar tu sesión. Intenta de nuevo en unos minutos.' } };
+    }
+    quota = {
+      consume: () => supabase.consumeQuota(accountId, limit),
+      remaining: () => supabase.remainingQuota(accountId, limit),
+      release: () => supabase.releaseQuota(accountId),
+    };
+  } else {
+    const key = anonymousKey(input.ip);
+    quota = {
+      consume: () => supabase.consumeQuotaAnon(key, limit),
+      remaining: () => supabase.remainingQuotaAnon(key, limit),
+      release: () => supabase.releaseQuotaAnon(key),
+    };
   }
 
   // Consulta del cupo: la pantalla de envío muestra cuántos quedan antes de enviar
   const action = (input.body as { action?: unknown } | null)?.action;
   if (action === 'quota') {
     try {
-      const remaining = await supabase.remainingQuota(accountId, input.env.dailyLimitPerUser);
+      const remaining = await quota.remaining();
       return { status: 200, json: { ok: true, limit: input.env.dailyLimitPerUser, remainingQuota: remaining } };
     } catch (error) {
       console.error('send-email: no se pudo leer el cupo', error);
@@ -96,7 +111,7 @@ export async function processSendEmail(input: SendEmailInput, deps: SendEmailDep
 
   let remainingQuota: number;
   try {
-    remainingQuota = await supabase.consumeQuota(accountId, input.env.dailyLimitPerUser);
+    remainingQuota = await quota.consume();
   } catch (error) {
     console.error('send-email: no se pudo reservar el cupo', error);
     return { status: 503, json: { ok: false, error: 'No se pudo comprobar tu cupo de envíos. Intenta de nuevo en unos minutos.' } };
@@ -108,7 +123,7 @@ export async function processSendEmail(input: SendEmailInput, deps: SendEmailDep
         ok: false,
         remainingQuota: 0,
         limit: input.env.dailyLimitPerUser,
-        error: `Llegaste a tu límite de ${input.env.dailyLimitPerUser} correos por día con el Gmail de Uniautomate. Continúa mañana o envía desde tu propia cuenta de Gmail.`,
+        error: `Llegaste al límite de ${input.env.dailyLimitPerUser} correos por día. Continúa mañana.`,
       },
     };
   }
@@ -134,7 +149,12 @@ export async function processSendEmail(input: SendEmailInput, deps: SendEmailDep
     // El detalle queda en los logs; al navegador solo va un mensaje genérico
     console.error('send-email: error de Gmail', error);
     // El correo no salió: devolver el cupo reservado
-    await supabase.releaseQuota(accountId).catch((err) => console.error('send-email: no se pudo devolver el cupo', err));
+    await quota.release().catch((err) => console.error('send-email: no se pudo devolver el cupo', err));
     return { status: 502, json: { ok: false, error: 'Gmail no aceptó el correo. Intenta de nuevo en unos minutos.' } };
   }
+}
+
+/** Clave del cupo sin cuenta: hash de la IP, para no guardar la IP en claro */
+export function anonymousKey(ip: string): string {
+  return 'ip:' + createHash('sha256').update(ip).digest('hex').slice(0, 32);
 }

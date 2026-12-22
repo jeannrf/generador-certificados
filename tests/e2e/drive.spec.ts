@@ -122,7 +122,7 @@ async function fillCount(pdf: Uint8Array): Promise<number> {
   return ops.fnArray.filter((fn) => fn === OPS.fill || fn === OPS.eoFill).length;
 }
 
-async function prepareBatchWithQr(page: Page) {
+async function prepareBatchWithQr(page: Page, { connect = true }: { connect?: boolean } = {}) {
   await page.goto('/#certificados');
   await page.locator('input[type="file"]').first().setInputFiles(path.resolve(process.cwd(), 'tests/fixtures/page1.jpg'));
   await page.getByRole('button', { name: 'Continuar', exact: true }).click();
@@ -140,17 +140,18 @@ async function prepareBatchWithQr(page: Page) {
 
   // Paso 5: Drive viene activado porque hay un QR que lo necesita
   await expect(page.getByRole('checkbox', { name: /Guardar en mi Google Drive/ })).toBeChecked();
-  // Sin conectar la cuenta de Google no se puede empezar
-  await expect(page.getByRole('button', { name: /^Generar \d+ certificados?$/ })).toBeDisabled();
-  await page.getByRole('button', { name: 'Conectar con Google' }).click();
-  await expect(page.locator('text=Se guardará en el Drive de organizador@uni.pe')).toBeVisible();
+  // No hace falta conectar antes: el clic en Generar abre la ventana de Google si hace falta
   await expect(page.getByRole('button', { name: /^Generar \d+ certificados?$/ })).toBeEnabled();
+  if (connect) {
+    await page.getByRole('button', { name: 'Elegir cuenta ahora' }).click();
+    await expect(page.locator('text=Se guardará en el Drive de organizador@uni.pe')).toBeVisible();
+  }
 }
 
 test.describe('Certificados en Google Drive con QR', () => {
   test('crea una carpeta privada y sube y comparte cada PDF con un QR que apunta a su propio archivo', async ({ page }) => {
     const mock = await mockGoogle(page);
-    await prepareBatchWithQr(page);
+    await prepareBatchWithQr(page, { connect: false });
 
     await page.getByRole('textbox', { name: 'Carpeta' }).fill('Certificados Software Week');
     await page.screenshot({ path: 'test-results/drive-step5-options.png', fullPage: true });
@@ -166,7 +167,7 @@ test.describe('Certificados en Google Drive con QR', () => {
     await expect(page.getByRole('button', { name: '+ {enlace}' })).toBeVisible();
     await page.screenshot({ path: 'test-results/drive-step5-done.png', fullPage: true });
 
-    // Una sola ventana de Google (al conectar, para elegir cuenta); generar reutiliza esa sesión
+    // Una sola ventana de Google, abierta por el mismo clic en Generar (sin sesión: elegir cuenta)
     expect(await page.evaluate(() => (window as unknown as { __prompts?: string[] }).__prompts)).toEqual(['select_account']);
 
     // Carpeta y permisos
@@ -216,6 +217,55 @@ test.describe('Certificados en Google Drive con QR', () => {
     expect(new Set(ids)).toEqual(new Set(mock.generatedIds));
     expect(mock.uploads.slice(uploadedBefore).every((u) => u.token === 'Bearer token-2')).toBe(true);
     expect(mock.folders).toHaveLength(1);
+  });
+
+  test('volver a generar un lote ya terminado crea una carpeta nueva y sube los PDF nuevos', async ({ page }) => {
+    const mock = await mockGoogle(page);
+    await prepareBatchWithQr(page);
+    await page.getByRole('button', { name: /^Generar \d+ certificados?$/ }).click();
+    await expect(page.locator('text=certificados generados')).toBeVisible({ timeout: 30000 });
+    await expect(page.getByRole('link', { name: 'Abrir carpeta' })).toBeVisible({ timeout: 15000 });
+    const firstUploads = mock.uploads.length;
+    expect(mock.folders).toHaveLength(1);
+
+    // Volver a Campos (p. ej. para ajustar el QR) y generar otra vez con las mismas personas
+    await page.getByRole('button', { name: /^Paso 2: Campos/ }).click();
+    await page.getByRole('button', { name: /^Paso 5: Generación/ }).click();
+    await page.getByRole('button', { name: /^Generar \d+ certificados?$/ }).click();
+    await expect(page.locator('text=certificados generados')).toBeVisible({ timeout: 30000 });
+    await expect(page.locator(`text=${firstUploads} de ${firstUploads} guardados`)).toBeVisible({ timeout: 15000 });
+
+    expect(mock.folders).toHaveLength(2);
+    expect(mock.uploads).toHaveLength(firstUploads * 2);
+    // Los PDF nuevos van a IDs nuevos: los QR no apuntan a los archivos del lote anterior
+    const secondIds = mock.uploads.slice(firstUploads).map((u) => u.id);
+    expect(secondIds.some((id) => mock.uploads.slice(0, firstUploads).some((u) => u.id === id))).toBe(false);
+  });
+
+  test('si una subida quedó a medias y cambias el diseño, generar crea una carpeta nueva en vez de mezclar versiones', async ({ page }) => {
+    const mock = await mockGoogle(page, { failOnceWith401For: 'id-e2e-3' });
+    await prepareBatchWithQr(page);
+    await page.getByRole('button', { name: /^Generar \d+ certificados?$/ }).click();
+    await expect(page.getByRole('button', { name: 'Reconectar y continuar' })).toBeVisible({ timeout: 30000 });
+    const total = Number((await page.locator('h2:has-text("certificados generados")').textContent())!.match(/\d+/)![0]);
+    const firstUploads = mock.uploads.length;
+    expect(firstUploads).toBeLessThan(total);
+
+    // En vez de reconectar, cambiar el tamaño de la letra del nombre
+    await page.getByRole('button', { name: /^Paso 2: Campos/ }).click();
+    await page.getByText('Nombre del Destinatario', { exact: true }).first().click();
+    await page.getByRole('button', { name: 'Reducir 1 pt' }).click();
+    await page.getByRole('button', { name: /^Paso 5: Generación/ }).click();
+    // No ofrece seguir la subida vieja: el diseño cambió
+    await expect(page.locator('text=Se continuará en')).toHaveCount(0);
+    await page.getByRole('button', { name: /^Generar \d+ certificados?$/ }).click();
+    await expect(page.locator(`text=${total} de ${total} guardados`)).toBeVisible({ timeout: 30000 });
+
+    expect(mock.folders).toHaveLength(2);
+    // Todos los PDF del diseño nuevo se subieron a IDs nuevos
+    const secondIds = mock.uploads.slice(firstUploads).map((u) => u.id);
+    expect(secondIds).toHaveLength(total);
+    expect(secondIds.some((id) => mock.uploads.slice(0, firstUploads).some((u) => u.id === id))).toBe(false);
   });
 
   test('"¿Quieres guardarlo en otra cuenta?" guarda los certificados en la nueva cuenta', async ({ page }) => {

@@ -18,6 +18,16 @@ Para cualquier trabajo visual (pantallas nuevas, rediseños, pulido, auditorías
 - El proyecto aún no tiene `PRODUCT.md` ni `DESIGN.md`. Para trabajos grandes, crea primero `PRODUCT.md` con `/impeccable init`; para ajustes pequeños, la interfaz actual es la referencia.
 - Respeta el estilo existente: verde `#208077`, Plus Jakarta Sans, interfaz minimalista con pocos textos.
 
+## Agentes del proyecto (`.claude/agents/`)
+
+| Agente | Cuándo usarlo |
+|---|---|
+| `diagnostico` | Primero, cuando algo falla: revisa Supabase (¿pausado?), servidor local, variables y Google antes que el código. |
+| `verificador` | Al terminar un cambio: tipos, unitarias, build, E2E y prueba en Chrome. |
+| `revisor` | Antes del commit: bugs, seguridad (envío de correos, secretos, datos personales) y reglas de esta guía. |
+
+Los tres solo leen e informan; no editan ni hacen commit.
+
 ## Reglas de oro
 
 1. **El dominio no conoce el navegador ni las librerías.** Nada de React, DOM, pdf-lib ni `fetch` dentro de `src/domain`.
