@@ -282,4 +282,76 @@ test.describe('Certificados en Google Drive con QR', () => {
     expect(mock.uploads.length).toBeGreaterThan(0);
     expect(mock.uploads.every((u) => u.token === 'Bearer token-2')).toBe(true);
   });
+
+  for (const trigger of ['Elegir cuenta ahora', 'Generar'] as const) {
+    test(`si el navegador bloquea la ventana de Google al pulsar "${trigger}", se conecta en otra pestaña sin perder nada`, async ({ page, context }) => {
+      const mock = await mockGoogle(page);
+      // El navegador (o una extensión) no deja abrir ninguna ventana desde el código
+      await page.route('https://accounts.google.com/gsi/client', (route) =>
+        route.fulfill({
+          contentType: 'application/javascript',
+          body: GIS_STUB.replace(/setTimeout\(.*\);/, "config.error_callback({ type: 'popup_failed_to_open' });"),
+        })
+      );
+      // Google en la otra pestaña: la primera vez la persona cancela y la segunda acepta
+      const requests: URL[] = [];
+      await context.route('https://accounts.google.com/o/oauth2/v2/auth?**', (route) => {
+        const url = new URL(route.request().url());
+        requests.push(url);
+        const result: Record<string, string> =
+          requests.length === 1
+            ? { error: 'access_denied' }
+            : { access_token: 'token-tab', expires_in: '3599', scope: url.searchParams.get('scope')! };
+        const hash = new URLSearchParams({ state: url.searchParams.get('state')!, ...result });
+        return route.fulfill({
+          contentType: 'text/html',
+          body: `<script>location.replace(${JSON.stringify(`${url.searchParams.get('redirect_uri')}#${hash}`)})</script>`,
+        });
+      });
+
+      await prepareBatchWithQr(page, { connect: false });
+      const generate = page.getByRole('button', { name: /^Generar \d+ certificados?$/ });
+      await (trigger === 'Generar' ? generate : page.getByRole('button', { name: trigger })).click();
+      await expect(page.getByText('no dejó abrir la ventana de Google')).toBeVisible();
+      const link = page.getByRole('link', { name: 'Conectar en otra pestaña' });
+      await page.screenshot({ path: 'test-results/drive-tab-fallback.png', fullPage: true });
+
+      // Un mensaje con otro `state` no conecta ninguna cuenta
+      await page.evaluate(() => {
+        new BroadcastChannel('uniautomate-google-auth').postMessage({
+          type: 'response',
+          state: 'ajeno',
+          response: { access_token: 'token-ajeno', scope: 'https://www.googleapis.com/auth/drive.file' },
+        });
+      });
+
+      // La pestaña se cierra sola al entregar la respuesta
+      const connectInTab = async () => {
+        const closed = context.waitForEvent('page').then(async (tab) => {
+          if (!tab.isClosed()) await tab.waitForEvent('close');
+        });
+        await link.click();
+        await closed;
+      };
+      await connectInTab();
+      await expect(page.getByText('Google no concedió el acceso.')).toBeVisible();
+      await connectInTab();
+      expect(requests[1].searchParams.get('scope')).toBe('https://www.googleapis.com/auth/drive.file');
+      expect(new URL(requests[1].searchParams.get('redirect_uri')!).pathname).toBe('/google-callback.html');
+
+      await expect(page.getByText('Se guardará en el Drive de organizador@uni.pe')).toBeVisible();
+      await expect(link).toHaveCount(0);
+      await generate.click();
+      await expect(page.locator('text=certificados generados')).toBeVisible({ timeout: 30000 });
+      await expect(page.getByRole('link', { name: 'Abrir carpeta' })).toBeVisible({ timeout: 15000 });
+      expect(mock.uploads.length).toBeGreaterThan(0);
+      expect(mock.uploads.every((u) => u.token === 'Bearer token-tab')).toBe(true);
+    });
+  }
+
+  test('la página de vuelta de Google borra el token de la dirección y avisa si no encuentra la app', async ({ page }) => {
+    await page.goto('/google-callback.html#state=abc&access_token=secreto');
+    await expect(page.getByText('No encontramos la pestaña de Uniautomate')).toBeVisible({ timeout: 8000 });
+    expect(page.url()).not.toContain('secreto');
+  });
 });

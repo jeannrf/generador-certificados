@@ -19,6 +19,10 @@ Cada certificado puede llevar un **QR único** que abre su PDF guardado en el **
 - Errores temporales y límites de uso de Google se reintentan con espera exponencial.
 - Si la sesión de Google vence a mitad, aparece **"Reconectar y continuar"** y se sube solo lo que falta.
 
+### Si el navegador bloquea la ventana de Google
+
+Una extensión o el antivirus pueden impedir la ventana aunque el sitio tenga permiso. Entonces aparece **"Conectar en otra pestaña"**: un enlace normal a Google, que los bloqueadores no suelen frenar. Google vuelve a `public/google-callback.html`, que pasa el token a la pestaña original por `BroadcastChannel`; esta lo acepta solo si coincide el `state` que generó. El token viaja tras el `#` (no llega al servidor), se borra de la dirección y no se guarda. La página original no se recarga, así que no se pierden la lista ni el diseño.
+
 ## Permisos
 
 Se pide únicamente `https://www.googleapis.com/auth/drive.file`: la app **solo puede ver y modificar los archivos que ella misma crea**, no el resto del Drive. Google clasifica este permiso como **no sensible** (solo requiere la verificación básica de la app).
@@ -31,6 +35,9 @@ Se pide únicamente `https://www.googleapis.com/auth/drive.file`: la app **solo 
 4. En **Credenciales → Crear credenciales → ID de cliente de OAuth**, elige **Aplicación web** y agrega en *Orígenes de JavaScript autorizados*:
    - `http://localhost:5173` (desarrollo)
    - la URL de producción en Vercel: `https://uniautomate.vercel.app` (antes `unicertified.vercel.app`, que ahora redirige a la nueva)
+   En el mismo cliente, agrega en *URI de redireccionamiento autorizados* (para "Conectar en otra pestaña"; sin esto Google muestra `redirect_uri_mismatch`):
+   - `http://localhost:5173/google-callback.html`
+   - `https://uniautomate.vercel.app/google-callback.html`
 5. Copia el **ID de cliente** y guárdalo como `VITE_GOOGLE_CLIENT_ID`:
    - en local, en `.env.local`;
    - en Vercel, en *Settings → Environment Variables*, y vuelve a desplegar.
