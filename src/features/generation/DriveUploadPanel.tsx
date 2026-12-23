@@ -14,6 +14,21 @@ const GoogleIcon: React.FC = () => (
   </svg>
 );
 
+/** Respaldo cuando el navegador no deja abrir la ventana de Google. */
+const ConnectInTabLink: React.FC<{ url: string }> = ({ url }) => (
+  <span className="mt-2 block space-y-1.5 text-sm">
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex min-h-9 items-center gap-1.5 rounded-[6px] border border-slate-300 bg-white px-3 font-semibold text-[#0F2E2B] transition-colors hover:border-[#208077] hover:text-[#208077] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#208077]"
+    >
+      Conectar en otra pestaña <ExternalLink className="h-4 w-4" aria-hidden="true" />
+    </a>
+    <span className="block text-slate-600">No cierres esta página: tu lista y tu diseño siguen aquí.</span>
+  </span>
+);
+
 /**
  * Opciones de Google Drive antes de generar (fila de la hoja de ajustes del paso 5).
  */
@@ -106,8 +121,11 @@ export const DriveUploadOptions: React.FC<{ drive: DriveUpload }> = ({ drive }) 
       {drive.needsDrive && !drive.enabled && (
         <p className="pl-7 text-sm text-amber-800">Sin Drive, los QR que abren el PDF no se incluirán.</p>
       )}
-      {drive.errorMessage && drive.status === 'idle' && (
-        <p role="alert" className="pl-7 text-sm text-rose-700">{drive.errorMessage}</p>
+      {drive.enabled && drive.status === 'idle' && (drive.errorMessage || drive.tabUrl) && (
+        <div className="pl-7">
+          {drive.errorMessage && <p role="alert" className="text-sm text-rose-700">{drive.errorMessage}</p>}
+          {drive.tabUrl && <ConnectInTabLink url={drive.tabUrl} />}
+        </div>
       )}
     </div>
   );
@@ -145,6 +163,7 @@ export const DriveDeliveryRow: React.FC<{
             {drive.errorMessage ?? `Faltan ${pending} por subir.`}
           </span>
         )}
+        {needsRetry && drive.tabUrl && <ConnectInTabLink url={drive.tabUrl} />}
       </td>
       <td className="px-4 py-4 text-right sm:px-5">
         {needsRetry ? (

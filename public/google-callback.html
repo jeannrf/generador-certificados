@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Conectando con Google — Uniautomate</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" />
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: #f8fafc;
+        color: #334155;
+        font-family: system-ui, sans-serif;
+        line-height: 1.6;
+      }
+      main { max-width: 26rem; padding: 24px; text-align: center; }
+      h1 { margin: 0 0 8px; color: #0f2e2b; font-size: 22px; line-height: 1.3; }
+      p { margin: 0; }
+    </style>
+  </head>
+  <body>
+    <main aria-live="polite">
+      <h1 id="title">Conectando con Google…</h1>
+      <p id="detail"></p>
+    </main>
+    <script>
+      // Vuelta de Google cuando se conecta en una pestaña (src/infra/drive/googleAuth.ts).
+      // El token llega tras el "#", que nunca se envía al servidor. Se borra de la dirección y se pasa
+      // a la pestaña original, que comprueba `state` antes de aceptarlo. Aquí no se guarda nada.
+      (function () {
+        var params = new URLSearchParams(location.hash.slice(1) || location.search);
+        history.replaceState(null, '', location.pathname);
+        var show = function (title, detail) {
+          document.getElementById('title').textContent = title;
+          document.getElementById('detail').textContent = detail;
+        };
+        var state = params.get('state');
+        if (!state || typeof BroadcastChannel === 'undefined') {
+          show('No se pudo conectar', 'Vuelve a Uniautomate e inténtalo de nuevo.');
+          return;
+        }
+        var channel = new BroadcastChannel('uniautomate-google-auth');
+        channel.onmessage = function (event) {
+          if (!event.data || event.data.type !== 'received' || event.data.state !== state) return;
+          channel.close();
+          clearTimeout(timer);
+          if (params.get('access_token')) show('Listo', 'Ya puedes cerrar esta pestaña y volver a Uniautomate.');
+          else show('No se conectó la cuenta', 'Cierra esta pestaña y vuelve a Uniautomate para intentarlo de nuevo.');
+          // Si el navegador no permite cerrarla, queda el mensaje
+          window.close();
+        };
+        var timer = setTimeout(function () {
+          show('No encontramos la pestaña de Uniautomate', 'Debe seguir abierta en este mismo navegador. Vuelve a ella e inténtalo de nuevo.');
+        }, 4000);
+        channel.postMessage({
+          type: 'response',
+          state: state,
+          response: {
+            access_token: params.get('access_token') || undefined,
+            expires_in: params.get('expires_in') || undefined,
+            scope: params.get('scope') || undefined,
+            error: params.get('error') || undefined,
+          },
+        });
+      })();
+    </script>
+  </body>
+</html>

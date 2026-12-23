@@ -11,7 +11,7 @@ import {
   sameAccount,
   pendingRecipientIds,
 } from '../../domain/drive';
-import { DriveAuthError, DriveSession, getGoogleClientId, prepareDriveSession } from '../../infra/drive/googleAuth';
+import { DriveAuthError, DriveSession, getGoogleClientId, GoogleWindowError, prepareDriveSession } from '../../infra/drive/googleAuth';
 import { createDriveClient, DriveClient } from '../../infra/drive/driveClient';
 import { clearDriveBatch, loadDriveBatch, saveDriveBatch } from '../../infra/drive/driveBatchStorage';
 import { createTaskPool } from '../../shared/taskPool';
@@ -64,6 +64,12 @@ export function useDriveUpload({ template, fields, recipients, preferredAccount 
   const [batch, setBatch] = useState<DriveBatch | null>(() => loadUnfinishedBatch(batchKey, designKey, recipientIds));
   const [failedIds, setFailedIds] = useState<string[]>([]);
 
+  // La ventana de Google falló: se ofrece un enlace para conectar en otra pestaña
+  const [windowFailed, setWindowFailed] = useState(false);
+  const [tabUrl, setTabUrl] = useState<string | null>(null);
+  // Cambia para preparar un enlace nuevo: cada uno sirve para una sola conexión
+  const [tabAttempt, setTabAttempt] = useState(0);
+
   const sessionRef = useRef<DriveSession | null>(null);
   const clientRef = useRef<DriveClient | null>(null);
   const batchRef = useRef<DriveBatch | null>(batch);
@@ -89,6 +95,51 @@ export function useDriveUpload({ template, fields, recipients, preferredAccount 
     };
   }, [active, clientId]);
 
+  /** Lo que hace la app cuando la persona termina de conectar en la otra pestaña */
+  const handleTabResult = async (error: Error | null) => {
+    if (error) {
+      setErrorMessage(describeError(error));
+      return;
+    }
+    const session = sessionRef.current;
+    const client = clientRef.current;
+    if (!session || !client) return;
+    setConnecting(true);
+    setErrorMessage(null);
+    try {
+      const email = await client.getAccountEmail();
+      const batchAccount = batchRef.current?.accountEmail;
+      if (status === 'needsAuth' && batchAccount && !sameAccount(email, batchAccount)) {
+        // La carpeta del lote está en la otra cuenta: con esta no se puede terminar la subida
+        session.invalidate();
+        throw new DriveAuthError(`Elige la cuenta ${batchAccount}: ahí está la carpeta de estos certificados.`);
+      }
+      setAccountEmail(email);
+      setWindowFailed(false);
+      if (status === 'needsAuth') setErrorMessage('Cuenta conectada. Pulsa «Reconectar y continuar» para subir el resto.');
+    } catch (err) {
+      setErrorMessage(describeError(err));
+      setTabAttempt((n) => n + 1);
+    } finally {
+      setConnecting(false);
+    }
+  };
+  const handleTabResultRef = useRef(handleTabResult);
+  handleTabResultRef.current = handleTabResult;
+
+  // El enlace se prepara antes del clic: un enlace normal no lo frenan los bloqueadores de ventanas
+  const tabLoginHint = status === 'needsAuth' ? accountEmail ?? undefined : undefined;
+  useEffect(() => {
+    const session = sessionRef.current;
+    if (!windowFailed || !session) return;
+    const connection = session.connectInTab((error) => void handleTabResultRef.current(error), tabLoginHint);
+    setTabUrl(connection.url);
+    return () => {
+      connection.cancel();
+      setTabUrl(null);
+    };
+  }, [windowFailed, tabLoginHint, tabAttempt]);
+
   const updateBatch = (next: DriveBatch) => {
     batchRef.current = next;
     setBatch(next);
@@ -108,6 +159,7 @@ export function useDriveUpload({ template, fields, recipients, preferredAccount 
     }
     setConnecting(true);
     setErrorMessage(null);
+    setWindowFailed(false);
     try {
       if (preferredAccount && !chooseAccount) await session.connectAs(preferredAccount);
       else await session.signIn();
@@ -115,6 +167,7 @@ export function useDriveUpload({ template, fields, recipients, preferredAccount 
     } catch (err) {
       setAccountEmail(null);
       setErrorMessage(describeError(err));
+      setWindowFailed(err instanceof GoogleWindowError);
     } finally {
       setConnecting(false);
     }
@@ -136,6 +189,7 @@ export function useDriveUpload({ template, fields, recipients, preferredAccount 
     setStatus('preparing');
     setErrorMessage(null);
     setFailedIds([]);
+    setWindowFailed(false);
     authLostRef.current = false;
     try {
       // Sin cuenta conectada: la de la sesión de la app (un clic en Permitir) o, sin sesión, elegir en Google
@@ -179,7 +233,10 @@ export function useDriveUpload({ template, fields, recipients, preferredAccount 
       setStatus('uploading');
       return true;
     } catch (err) {
-      setStatus('error');
+      // Si solo falló la ventana, seguir en las opciones: ahí está el enlace para conectar en una pestaña
+      const onlyWindow = err instanceof GoogleWindowError;
+      setWindowFailed(onlyWindow);
+      setStatus(onlyWindow ? 'idle' : 'error');
       setErrorMessage(describeError(err));
       throw err;
     }
@@ -242,11 +299,13 @@ export function useDriveUpload({ template, fields, recipients, preferredAccount 
     const current = batchRef.current;
     if (!session || !current) return;
     setErrorMessage(null);
+    setWindowFailed(false);
     try {
       await session.getToken(accountEmail ?? undefined);
     } catch (err) {
       setStatus('needsAuth');
       setErrorMessage(describeError(err));
+      setWindowFailed(err instanceof GoogleWindowError);
       return;
     }
     authLostRef.current = false;
@@ -284,6 +343,8 @@ export function useDriveUpload({ template, fields, recipients, preferredAccount 
     accountEmail,
     connecting,
     connect,
+    /** Enlace para conectar en otra pestaña; null si la ventana de Google no ha fallado */
+    tabUrl,
     status,
     errorMessage,
     batch,

@@ -11,6 +11,7 @@ import { getNameField } from '../../domain/fields';
 import { TemplateFileError } from '../../domain/templatePages';
 import { createZipArchive, triggerDownload, FileToZip } from '../../infra/zipExporter';
 import { EmailDispatcherSection } from './EmailDispatcherSection';
+import { GoogleWindowError } from '../../infra/drive/googleAuth';
 import { useDriveUpload } from './useDriveUpload';
 import { DriveUploadOptions, DriveDeliveryRow } from './DriveUploadPanel';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
@@ -98,6 +99,8 @@ export const GenerationStep: React.FC<GenerationStepProps> = ({
     try {
       await drive.begin();
     } catch (err) {
+      // Solo falló la ventana de Google: quedarse en las opciones, donde se ofrece conectar en otra pestaña
+      if (err instanceof GoogleWindowError) return;
       setProgress((prev) => ({
         ...prev,
         status: 'error',
