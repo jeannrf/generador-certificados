@@ -241,7 +241,14 @@ export async function prepareGoogleSession(clientId: string, options: GoogleSess
     new Promise<string>((resolve, reject) => {
       pending?.reject(new DriveAuthError('Se inició otra solicitud de acceso.'));
       pending = { resolve, reject };
-      client.requestAccessToken(overrides);
+      try {
+        client.requestAccessToken(overrides);
+      } catch (err) {
+        // Algunas extensiones reemplazan window.open y el script de Google falla sin llamar a error_callback
+        console.warn('[Google OAuth] requestAccessToken', err);
+        pending = null;
+        reject(new GoogleWindowError('Tu navegador o una extensión no dejó abrir la ventana de Google.'));
+      }
     });
 
   return {

@@ -40,6 +40,7 @@ import { triggerDownload } from '../../infra/zipExporter';
 import { buildMimeMessage } from '../../infra/email/gmailClient';
 import { APP_SENDER, buildEmailUpdates } from '../../domain/history';
 import { useAuth } from '../auth/AuthProvider';
+import { ConnectInTabLink } from './ConnectInTabLink';
 import { useGmailSender } from './useGmailSender';
 import {
   Send,
@@ -1499,6 +1500,7 @@ const SenderPicker: React.FC<{
               {gmail.error}
             </p>
           )}
+          {gmail.tabUrl && <ConnectInTabLink url={gmail.tabUrl} keeps="tu lista y tu mensaje" />}
         </div>
       )}
 

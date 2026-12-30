@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, ExternalLink, Loader2, RefreshCw } from 'lucide-react';
 import { Button } from '../../ui/Button';
+import { ConnectInTabLink } from './ConnectInTabLink';
 import { useDriveUpload } from './useDriveUpload';
 
 type DriveUpload = ReturnType<typeof useDriveUpload>;
@@ -12,21 +13,6 @@ const GoogleIcon: React.FC = () => (
     <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
     <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
   </svg>
-);
-
-/** Respaldo cuando el navegador no deja abrir la ventana de Google. */
-const ConnectInTabLink: React.FC<{ url: string }> = ({ url }) => (
-  <span className="mt-2 block space-y-1.5 text-sm">
-    <a
-      href={url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="inline-flex min-h-9 items-center gap-1.5 rounded-[6px] border border-slate-300 bg-white px-3 font-semibold text-[#0F2E2B] transition-colors hover:border-[#208077] hover:text-[#208077] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#208077]"
-    >
-      Conectar en otra pestaña <ExternalLink className="h-4 w-4" aria-hidden="true" />
-    </a>
-    <span className="block text-slate-600">No cierres esta página: tu lista y tu diseño siguen aquí.</span>
-  </span>
 );
 
 /**
@@ -124,7 +110,7 @@ export const DriveUploadOptions: React.FC<{ drive: DriveUpload }> = ({ drive }) 
       {drive.enabled && drive.status === 'idle' && (drive.errorMessage || drive.tabUrl) && (
         <div className="pl-7">
           {drive.errorMessage && <p role="alert" className="text-sm text-rose-700">{drive.errorMessage}</p>}
-          {drive.tabUrl && <ConnectInTabLink url={drive.tabUrl} />}
+          {drive.tabUrl && <ConnectInTabLink url={drive.tabUrl} keeps="tu lista y tu diseño" />}
         </div>
       )}
     </div>
@@ -163,7 +149,7 @@ export const DriveDeliveryRow: React.FC<{
             {drive.errorMessage ?? `Faltan ${pending} por subir.`}
           </span>
         )}
-        {needsRetry && drive.tabUrl && <ConnectInTabLink url={drive.tabUrl} />}
+        {needsRetry && drive.tabUrl && <ConnectInTabLink url={drive.tabUrl} keeps="tu lista y tu diseño" />}
       </td>
       <td className="px-4 py-4 text-right sm:px-5">
         {needsRetry ? (
