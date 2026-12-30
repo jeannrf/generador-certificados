@@ -283,14 +283,19 @@ test.describe('Certificados en Google Drive con QR', () => {
     expect(mock.uploads.every((u) => u.token === 'Bearer token-2')).toBe(true);
   });
 
-  for (const trigger of ['Elegir cuenta ahora', 'Generar'] as const) {
-    test(`si el navegador bloquea la ventana de Google al pulsar "${trigger}", se conecta en otra pestaña sin perder nada`, async ({ page, context }) => {
+  const windowFailures = {
+    'el navegador bloquea la ventana de Google': "config.error_callback({ type: 'popup_failed_to_open' });",
+    // Hay extensiones que cambian window.open por algo que no es una función: el script de Google lanza el error
+    'una extensión reemplaza window.open': "window.open = {}; const d = window; d.open('https://accounts.google.com');",
+  };
+  for (const [failure, failureCode] of Object.entries(windowFailures)) for (const trigger of ['Elegir cuenta ahora', 'Generar'] as const) {
+    test(`si ${failure} al pulsar "${trigger}", se conecta en otra pestaña sin perder nada`, async ({ page, context }) => {
       const mock = await mockGoogle(page);
       // El navegador (o una extensión) no deja abrir ninguna ventana desde el código
       await page.route('https://accounts.google.com/gsi/client', (route) =>
         route.fulfill({
           contentType: 'application/javascript',
-          body: GIS_STUB.replace(/setTimeout\(.*\);/, "config.error_callback({ type: 'popup_failed_to_open' });"),
+          body: GIS_STUB.replace(/setTimeout\(.*\);/, failureCode),
         })
       );
       // Google en la otra pestaña: la primera vez la persona cancela y la segunda acepta
